@@ -18,6 +18,7 @@ import {roleClassifier,roleInsightModel} from './role-classifier-registry.mjs';
 import {createRoleClassifierMatcher} from './data-analysis-classifier.mjs';
 import {scopedClassifierRow} from './insight-classifier-input.mjs';
 import {loadSemanticCloud,semanticRowKey} from './insight-semantic-cloud.mjs';
+import {semanticProfile} from './job-semantic-profile.mjs';
 import { fitSkillSalaryIncrements } from '../job_collector_ui/public/skill-salary-increments.js';
 
 const configPath = path.resolve(process.argv[2] || '');
@@ -820,7 +821,8 @@ const focused = classifiedSample.filter((item) => (
 const relevantDetectedCount = focused.length;
 if (!focused.length) throw new Error(`没有岗位通过“${detectedRole.name}”专用监督分类器，已停止分析；不回退规则或语义参照`);
 const enriched = focused.map((item) => {
-  const semantic=semanticData?.byKey.get(semanticRowKey(item.row));
+  const savedSemantic=semanticData?.byKey.get(semanticRowKey(item.row)),profile=semanticProfile(item.row,savedSemantic);
+  const semantic=profile?{...savedSemantic,skills:profile.skills,tasks:profile.tasks}:savedSemantic?.fit==='include'?null:savedSemantic;
   const labels={...Object.fromEntries(['skills','tasks'].map(field=>[field,semantic?.fit==='include'?(semantic[field]||[]).map(t=>t.name):[]])),domains:[],industries:[]};
   const row=item.row;
   const processing=row.knowledge_processing?.rulesHash===PROCESSING_HASH?row.knowledge_processing:normalizeJobFields({platform:row['平台'],job_id:row['岗位ID'],job_name:row['岗位名称'],job_description:row['岗位描述'],salary:row['薪资'],city:row['原始工作城市']||row['工作城市'],province:row['省份']||row['工作省份'],education:row['学历要求'],experience:row['经验要求'],company_size:row['公司规模'],employment_type:row['用工类型']});
@@ -856,7 +858,7 @@ const skillCombinations = [...pairCounts.entries()].map(([name, count]) => {
   return { name, count, support: Number(support.toFixed(3)), lift: Number(lift.toFixed(2)), salary_count: salaries.length, median_salary_k: quantile(salaries, 0.5) };
 }).filter((item) => item.count >= minPairCount).sort((a, b) => b.count - a.count || b.lift - a.lift).slice(0, 15);
 
-function distribution(field) { return countBy(sample.map((row) => row[field])).slice(0, 12); }
+function distribution(field) { return countBy(field==='用工类型'?enriched.flatMap(item=>item.processing.fields.employment_tags):field==='经验要求'?enriched.map(item=>item.processing.fields.experience_group):sample.map(row=>row[field])).slice(0,12); }
 function labeledDistribution(key) { return countBy(enriched.flatMap((item) => item.labels[key])).slice(0, 12); }
 const cityBase = countBy(sample.map((row) => row['工作城市']));
 const cities = cityBase.map((item) => {
@@ -871,8 +873,8 @@ const observations = enriched.map((item) => {
   return { row_no: row.row_no, platform: text(row['平台']), job_id: text(row['岗位ID']) || `row-${row.row_no}`, job_name: text(row['岗位名称']),
     company_name:text(row['公司名称']), company_id:text(row['公司ID']),
     province:item.processing.fields.province, city: row['工作城市'], raw_city: text(row['原始工作城市']), district: text(row['区县'] || row['工作区域']) || text(row['原始工作城市']).split(/[-—]/).slice(1).join('-'),
-    experience: text(row['经验要求']) || '未明确', education: text(row['学历要求']) || '未明确', company_size: text(row['公司规模']) || '未明确',
-    employment_type: normalizeEmploymentType(row['用工类型']), salary_midpoint_k: item.salary ? item.salary.midpoint / 1000 : null,
+    experience: item.processing.fields.experience_group, experience_group:item.processing.fields.experience_group, experience_raw:text(row['经验要求']), education: text(row['学历要求']) || '未明确', company_size: text(row['公司规模']) || '未明确',
+    employment_type:item.processing.fields.employment_type,employment_type_raw:text(row['用工类型']),employment_tags:item.processing.fields.employment_tags,employment_evidence:item.processing.fields.employment_evidence, salary_midpoint_k: item.salary ? item.salary.midpoint / 1000 : null,
     salary_raw:text(row['薪资']),salary_period:item.salary?.original_period||'',salary_basis:item.salary?.basis||'',salary_conversion_days:item.salary?.conversion_days??null,
     processing_rules_hash:PROCESSING_HASH,processing_usability:item.processing.usability,
     skills: [...new Set(item.labels.skills)], skill_tags:item.semantic?.fit==='include'?(item.semantic.skills||[]).map(tag=>({...tag})):[], tasks: [...new Set(item.labels.tasks)], domains: [...new Set(item.labels.domains)],

@@ -8,7 +8,7 @@ import {roleScreeningCacheKey} from './role-classifier-registry.mjs';
 // silently resurrect a classification computed with a different pipeline.
 export function assistantClassificationVersion(models=[]){
   const digest=createHash('sha256');
-  for(const file of ['job_knowledge_store.mjs','job_knowledge_schema.mjs','role-evidence-v2.mjs','data-analysis-classifier.mjs','insight-classifier-input.mjs','role-classifier-registry.mjs','classifier-retirement.mjs'])digest.update(fs.readFileSync(new URL(file,import.meta.url)));
+  for(const file of ['job_knowledge_store.mjs','job_knowledge_schema.mjs','role-evidence-v2.mjs','data-analysis-classifier.mjs','insight-classifier-input.mjs','role-classifier-registry.mjs','classifier-retirement.mjs','../job_collector_ui/public/job-dimensions.js'])digest.update(fs.readFileSync(new URL(file,import.meta.url)));
   return digest.update(roleScreeningCacheKey()).update(JSON.stringify(models.map(m=>({role:m.role,sha256:m.sha256,version:m.version,threshold:m.threshold})).sort((a,b)=>a.role.localeCompare(b.role)))).digest('hex');
 }
 export function createClassificationCache(directory,{models=[]}={}){

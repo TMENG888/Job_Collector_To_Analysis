@@ -12,7 +12,7 @@ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'session-pagination-'));
 const city={name:'北京',code:'530'},keyword='test',checks=[];
 const row51=n=>({jobId:String(n),jobName:'fixture'}),rowZp=n=>({number:String(n),name:'fixture'});
 const range=(a,b,fn)=>Array.from({length:b-a},(_,i)=>fn(a+i));
-async function job51(name,handler,{saved,maxPages=100,maxRows=Infinity}={}){
+async function job51(name,handler,{saved,maxPages=100,maxRows=Infinity,onProgress,checkProgress}={}){
   const file=path.join(dir,name+'.json');if(saved)await fs.writeFile(file,JSON.stringify(saved));
   const page=new EventEmitter();let url='about:blank';const requested=[];
   page.url=()=>url;page.goto=async value=>{url=value};page.close=async()=>{};page.screenshot=async()=>{};
@@ -25,7 +25,7 @@ async function job51(name,handler,{saved,maxPages=100,maxRows=Infinity}={}){
     }}));return {ok:true};
   };
   let result,error;
-  try{result=await collect51Records(keyword,city,{checkpointPath:file,maxPages,maxRows,contextFactory:async()=>({newPage:async()=>page,close:async()=>{}}),wait:async()=>{}});}catch(e){error=e;}
+  try{result=await collect51Records(keyword,city,{checkpointPath:file,maxPages,maxRows,onProgress,checkProgress,contextFactory:async()=>({newPage:async()=>page,close:async()=>{}}),wait:async()=>{}});}catch(e){error=e;}
   return {file,requested,result,error,saved:JSON.parse(await fs.readFile(file,'utf8').catch(()=>JSON.stringify(saved||{})))};
 }
 let r=await job51('short-pages',p=>({totalCount:100,items:range((p-1)*5,p*5,row51)}));
@@ -45,6 +45,21 @@ r=await job51('verification',()=>'<html>安全验证</html>');assert.equal(r.err
 r=await job51('duplicates',p=>({totalCount:6,items:p===1?range(0,3,row51):[row51(2),row51(3),row51(4)]}));assert.equal(r.saved.records.length,5);assert.equal(r.saved.pagination.reason,'observed_total_reached');assert.equal(hasVerifiedSessionCompletion(r.saved,'job51'),true);checks.push('连续页原始条数证据区分真实重复和漏采');
 r=await job51('normal-resume',p=>({totalCount:4,items:range(2,4,row51)}),{saved:{records:range(0,2,row51),total:4,completed:false,nextPageNo:2,lastCompletedPage:1}});assert.deepEqual(r.requested,[2]);assert.equal(r.saved.completed,true);checks.push('已中断但未完成的条件保留原页码');
 let calls=[];const progress=[];
+const staged=[];
+r=await job51('durable-pages',p=>({totalCount:6,items:range((p-1)*3,p*3,row51)}),{onProgress:async p=>{
+  const cp=JSON.parse(await fs.readFile(path.join(dir,'durable-pages.json'),'utf8'));
+  assert.equal(cp.nextPageNo,p.pageNo);assert.equal(cp.nextCardIndex,3);
+  assert.ok(p.records.every(row=>cp.records.some(saved=>saved.jobId===row.jobId)));staged.push(p.records.length);
+}});
+assert.ifError(r.error);assert.deepEqual(staged,[3,3]);checks.push('每页先持久保存，待入库回调成功后才推进下一页');
+r=await job51('durable-failure',p=>({totalCount:6,items:range((p-1)*3,p*3,row51)}),{onProgress:async()=>{throw Error('staging failed');}});
+assert.match(r.error.message,/staging failed/);assert.deepEqual(r.requested,[1]);assert.equal(r.saved.nextPageNo,1);assert.equal(r.saved.records.length,3);checks.push('待入库保存失败不推进分页，不丢已返回数据');
+const replay=[];
+r=await job51('complete-recovery',()=>{throw Error('不得联网');},{saved:{completed:true,records:range(0,3,row51),total:3},onProgress:async p=>replay.push(p)});
+assert.equal(r.requested.length,0);assert.equal(replay.length,1);assert.equal(replay[0].replay,true);assert.equal(replay[0].records.length,3);checks.push('旧完成断点也能回放入库，无需重新请求网站');
+let checksCalled=0;
+r=await job51('background-failure',p=>({totalCount:6,items:range((p-1)*3,p*3,row51)}),{checkProgress:()=>{if(++checksCalled===3)throw Error('background writer failed');}});
+assert.match(r.error.message,/background writer failed/);assert.deepEqual(r.requested,[1]);checks.push('后台入库失败阻止下一页请求');
 const request=handler=>async(_url,init)=>{const p=JSON.parse(new TextDecoder().decode(init.body)).pageIndex;calls.push(p);return new Response(JSON.stringify(await handler(p)));};
 const zpBody=(list,total,end)=>({code:200,data:{statusCode:200,count:total,list,isEndPage:end?1:0}});
 const options={session:{cookie:'fixture'},maxPages:5,onProgress:async p=>progress.push(p)};

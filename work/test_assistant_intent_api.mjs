@@ -15,27 +15,38 @@ const env={JOB_ASSISTANT_PROVIDER:'deepseek',JOB_ASSISTANT_MODEL:'fixture',JOB_A
 const decision=(route,action='none',subject='',question='')=>({route,action,subject,question});
 const response=content=>Response.json({choices:[{message:{content:JSON.stringify(content)},finish_reason:'stop'}],usage:{prompt_tokens:100,completion_tokens:20}});
 
-test('semantic interpretation repairs shorthand while explicit constraints remain enforced',()=>{
-  const fixed=validateRecognizedIntent(decision('collection','create_start','数据安全'),{message:'数据安全岗位爬虫'});
-  assert.equal(fixed.route,'collection');assert.match(fixed.message,/创建并启动数据安全采集任务/);
-  assert.equal(validateRecognizedIntent(decision('career'),{message:'爬虫工程师薪资怎么样'}).route,'career');
-  assert.equal(validateRecognizedIntent(decision('career'),{message:'改成深圳'}).route,'career');
-  assert.equal(validateRecognizedIntent(decision('career'),{message:'如何采集数据安全岗位？'}).route,'career');
-  for(const message of ['帮我采集在数据安全这个岗位的数据','帮我采集数据安全这个岗位的数据','请帮我采集在数据安全这个岗位的数据']){
-    const parsed=parseCollectionIntent(message);assert.deepEqual(parsed.allowed_actions,['create','create_start']);assert.equal(parsed.subject,'数据安全');
-    assert.equal(authorizeCollectionAction(message,'create_start').ok,true);
-    assert.equal(validateRecognizedIntent(decision('collection','create_start','数据安全'),{message}).route,'collection');
-  }
-  for(const message of ['帮我采集这个任务的数据','帮我采集之前的任务','帮我采集现有数据安全任务','继续采集这个岗位的数据'])assert.deepEqual(parseCollectionIntent(message).allowed_actions,['resume']);
-  for(const message of ['不要采集数据安全岗位','日志原文：采集数据安全岗位','如何采集数据安全岗位？','数据安全岗位爬虫，不用启动']){
-    const result=validateRecognizedIntent(decision('collection','create_start','数据安全'),{message});
-    assert.equal(result.message,message);assert.ok(result.route==='clarify'||result.diagnostic.guard==='explicit_constraint');
-  }
-  assert.equal(validateRecognizedIntent(decision('collection','create_start','智能体'),{message:'数据安全岗位爬虫'}).route,'clarify');
-  assert.equal(validateRecognizedIntent(decision('collection','resume','数据安全'),{message:'数据安全岗位爬虫'}).route,'clarify');
-  assert.equal(validateRecognizedIntent(decision('collection','create_start','数据安全'),{message:'仅创建数据安全任务，不启动'}).route,'clarify');
-  assert.equal(validateRecognizedIntent(decision('collection','create_start','数据安全'),{message:'继续采集这个任务'}).route,'clarify');
-  assert.throws(()=>validateRecognizedIntent({...decision('collection','create_start','数据安全'),execute:true},{message:'数据安全岗位爬虫'}));
+test('explicit general consultation does not fall back to classifier-gated legacy routing',()=>{
+ const message='解释两个职业的职责边界与概念关系';
+ const r=validateRecognizedIntent({type:'consultation',relation:'new',plan:null},{message});
+ assert.deepEqual(r.plan.queries,[]);assert.deepEqual(r.plan.background,[message]);
+ assert.throws(()=>validateRecognizedIntent({type:'consultation',relation:'followup',plan:null},{message:'那它们呢'}),/invalid_context_relation/);
+});
+
+test('invalid background schema receives one metered semantic repair without executing a tool',async()=>{
+ let calls=0;
+ const plan={version:2,role:'职业咨询',followup:false,queries:[],background:[{role:'职业咨询',question:'解释概念'}]};
+ const r=await recognizeAssistantIntent({message:'解释概念',env,fetcher:async()=>response({type:'consultation',relation:'new',plan:++calls===1?plan:{...plan,background:['解释概念']}})});
+ assert.equal(calls,2);assert.equal(r.route,'career');assert.deepEqual(r.plan.queries,[]);assert.equal(r.diagnostic.additional_requests.length,1);
+});
+
+test('career profile corrections override coarse collection words without executing a task',()=>{
+ const result=validateRecognizedIntent({route:'career',action:'none',workspace_operation:'matching',workspace_roles:[]},{message:'我还做过多个平台一起采集的项目，把这段补充进我的经历。'});
+ assert.equal(result.route,'career');assert.equal(result.workspace_operation,'matching');
+ assert.equal(result.diagnostic.action,'none');
+ assert.throws(()=>validateRecognizedIntent({route:'career',action:'none',plan:{queries:[]}},{message:'岗位工资'}),/invalid_query_plan/);
+});
+
+test('semantic collection contract retains human text and constrains proposal operations',()=>{
+  const raw='Data Engineer please?';
+  const fixed=validateRecognizedIntent(decision('collection','create_start','Data Engineer'),{message:raw});
+  assert.equal(fixed.route,'collection');assert.equal(fixed.message,raw);
+  assert.equal(fixed.collectionIntent.source,'semantic');assert.deepEqual(fixed.collectionIntent.allowed_actions,['create_start']);
+  const read=validateRecognizedIntent(decision('collection','read'),{message:raw});assert.deepEqual(read.collectionIntent.allowed_actions,[]);
+  const create=validateRecognizedIntent(decision('collection','create','Data Engineer'),{message:raw});assert.deepEqual(create.collectionIntent.allowed_actions,['create']);
+  assert.equal(validateRecognizedIntent(decision('career'),{message:raw}).route,'career');
+  assert.equal(validateRecognizedIntent(decision('collection','create_start','Other Role'),{message:raw}).route,'clarify');
+  assert.equal(validateRecognizedIntent(decision('clarify','none','','choose scope'),{message:raw}).question,'choose scope');
+  assert.throws(()=>validateRecognizedIntent({...decision('collection','create_start','Data Engineer'),execute:true},{message:raw}));
 });
 
 test('failed intent API stops before tool selection without retry or secret exposure',async()=>{

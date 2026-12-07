@@ -1,3 +1,8 @@
+import {createRecruiterModel} from '../work/job-recruiter-model.mjs';
+import {readDurableCollectorStatus} from '../work/collector_durable_sink.mjs';
+import {createTargetTrainingReadiness,collectionSourceHistory,countCollectionSourceRows} from '../work/target-training-readiness.mjs';
+import {startBackgroundUieWatchdog,backgroundUieStatus,backgroundJobProfile} from '../work/job_uie_background.mjs';
+import {startSemanticIndexWatchdog} from '../work/job_semantic_background.mjs';
 import http from 'node:http';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
@@ -7,7 +12,12 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {acquireBackendOwner,authorizeWorker} from './worker-bridge.mjs';
 import {managedComputeEnabled,startManagedCompute} from '../work/managed-compute.mjs';
-import {createResumeMatching,createResumeMatchingHandler} from '../work/resume_matching.mjs';
+import {createSemanticProfileSource} from '../work/job-semantic-profile.mjs';
+import {createResumeMatching,createResumeMatchingHandler,matchingDirectory} from '../work/resume_matching.mjs';
+import {createCareerWorkspace} from '../work/career_workspace.mjs';
+import {createInsightQueryStore} from '../work/insight-query-store.mjs';
+import {createInsightQueryAgent,trainingPool} from '../work/insight-query-agent.mjs';
+import {createQualityService} from '../work/job_data_quality_service.mjs';
 import { taskInsightSource } from '../work/task-insight-source.mjs';
 import { resolveInsightSourceRole } from '../work/insight-source-role.mjs';
 import { bossCities } from '../work/boss_page_adapter.mjs';
@@ -27,6 +37,7 @@ import {synchronizePublicKeywords} from '../work/task_collection_config.mjs';
 import {updateUnifiedDataset} from '../work/unified_collection_store.mjs';
 import {createKnowledgeAssistantStore} from '../work/job_decision_assistant.mjs';
 import {knowledgeStore} from '../work/job_knowledge_store.mjs';
+import {readEmptyJdPolicy} from '../work/empty_jd_cleanup.mjs';
 import {readProcessingBatch} from '../work/job_processing_cache.mjs';
 import {createKnowledgeHandler} from '../work/job_knowledge_http.mjs';
 import {readTaskCollectionMetrics} from '../work/task_collection_metrics.mjs';
@@ -35,14 +46,15 @@ import {createAssistantHandler} from '../work/job_assistant_http.mjs';
 import {createCollectionKeywordExpansion,createCollectionKeywordHandler} from '../work/collection-keyword-expansion.mjs';
 import {createAssistantCredentialStore} from '../work/job_assistant_credentials.mjs';
 import {createAssistantSessionStore} from '../work/job_assistant_sessions.mjs';
+import {knowledgeDatabasePath} from '../work/knowledge_storage.mjs';
 import {assistantSessionDirectory} from '../work/job_assistant_storage.mjs';
 import {createCollectionControl} from '../work/job_assistant_collection.mjs';
-import {zhaopinCities,jobonlineCities} from '../work/collection_cities.mjs';
+import {zhaopinCities,jobonlineCityConfig} from '../work/collection_cities.mjs';
 import {channelAcquisition,collectionPolicyFor,collectionMode,HYBRID_MODE} from '../work/channel_acquisition.mjs';
 import {createChannelVerification} from '../work/channel_manual_verification.mjs';
 import {verificationTarget} from '../work/channel_manual_verification.mjs';
 import {openZhaopinSession,saveZhaopinCookies,closeZhaopinSession,markChannelReady,openPureManualBrowser} from '../work/manual_channel_session.mjs';
-import {createJobonlineLoginManager} from '../work/jobonline_login_session.mjs';
+import {createJobonlineLoginManager,jobonlineSessionDiagnostic} from '../work/jobonline_login_session.mjs';
 import {verificationDiagnostic,ensureChannelManifest} from '../work/channel_verification_state.mjs';
 import {prepareStructuredCollection} from '../work/structured_collection_plan.mjs';
 import {runAdaptiveCollection} from '../work/collection_search_queue.mjs';
@@ -54,6 +66,7 @@ import {updateTaskCollectionGoal,synchronizeCollectionGoal} from '../work/task_c
 import {migrateLegacyCollectionGoals} from '../work/legacy_collection_goal.mjs';
 import {createInsightSupervised,createInsightSupervisedHandler} from '../work/insight-supervised.mjs';
 import {createInsightTrainingQueue,createInsightTrainingHandler} from '../work/insight-training-queue.mjs';
+import {createCollectionTrainingReadiness,createCollectionTrainingReadinessHandler} from '../work/collection-training-readiness.mjs';
 import {trainingKeywords} from '../work/insight-sampling.mjs';
 import {createRoleDiscovery,createRoleDiscoveryHandler} from '../work/insight-role-discovery.mjs';
 import {selectManualRole} from '../work/insight-role-selection.mjs';
@@ -65,7 +78,7 @@ import {createKnowledgeSnapshot} from '../work/knowledge-snapshot-worker.mjs';
 import {createInsightReportSnapshots,insightSnapshotContext} from '../work/insight-report-snapshots.mjs';
 import {interviewSettings,readInterviewSnapshot,interviewPaths} from '../work/nowcoder_interviews.mjs';
 import {createInterviewKnowledgeStore} from '../work/job_assistant_interviews.mjs';
-import {createInterviewSupervised,createInterviewSupervisedHandler} from '../work/interview-supervised.mjs';
+import {handleRetiredInterviewClassifier as handleInterviewClassifier} from '../work/interview-classifier-retired.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -101,7 +114,9 @@ const classifierScope=async(inputFile,requestedRole='')=>{
   return {inputFile,role:requestedRole||defaultRole};
 };
 const handleInsightClassifier=createInsightSupervisedHandler(insightSupervised,classifierScope);
-const insightTrainingQueue=createInsightTrainingQueue({directory:path.join(dataDir,'insight_training_queue'),service:insightSupervised,isRetired:insightSupervised.isRetired});
+const insightTrainingQueue=createInsightTrainingQueue({directory:path.join(dataDir,'insight_training_queue'),service:insightSupervised,isRetired:insightSupervised.isRetired,onQualified:role=>insightQueryStore.refresh(role)});
+const collectionTrainingReadiness=createCollectionTrainingReadiness({directory:path.join(dataDir,'collection_training_readiness'),tasks:async()=>tasks,catalog:()=>knowledge.catalog({synchronize:false}),service:insightSupervised,queue:insightTrainingQueue,publication:role=>insightQueryStore.readiness({role},{schedule:false})});
+const handleCollectionReadiness=createCollectionTrainingReadinessHandler(collectionTrainingReadiness);
 const handleRoleDiscovery=createRoleDiscoveryHandler(createRoleDiscovery(dataDir));
 const handleInsightTraining=createInsightTrainingHandler({queue:insightTrainingQueue,catalog:()=>insightSupervised.catalog(),removeRole:(role,options)=>insightSupervised.removeRole(role,options),enqueueTask:async(id,options={})=>{
   if(id==='all'){
@@ -117,17 +132,29 @@ const handleKnowledge=createKnowledgeHandler(dataDir);
 const insightDatasetRoot = path.join(os.homedir(), 'Desktop', '陈晓锋', '测试采集数据集');
 const host = '127.0.0.1';
 const port = Number(process.env.JOB_UI_PORT || process.argv[2] || 8765);
-const interviewKnowledge=createInterviewKnowledgeStore(dataDir,{enrich:(posts,roles)=>interviewSupervised.enrich(posts,roles)});
-const interviewSupervised=createInterviewSupervised(dataDir,{readPosts:scope=>interviewKnowledge.trainingCorpus(scope)});
-const handleInterviewClassifier=createInterviewSupervisedHandler(interviewSupervised,{taskExists:async id=>tasks.some(task=>task.id===id&&!task.archived)});
+const interviewKnowledge=createInterviewKnowledgeStore(dataDir);
 const assistantStore=createKnowledgeAssistantStore(dataDir,{readOnly:true,getRoleModels:()=>insightSupervised.assistantModels(),canRefresh:async()=>{
   if(active.size||pipelineRuns.runs.size||startingStages.size||activeInsight)return false;
   if((await insightTrainingQueue.list()).busy||(await semanticCloud.status('')).busy||(await insightSupervised.status('')).busy)return false;
   return true;
 }});
-const handleJobAssistant = createAssistantHandler(assistantStore,createAssistantCredentialStore(path.join(dataDir,'assistant_private','model.json')),{intentRecognition:true,interviewStore:interviewKnowledge,repository:createAssistantSessionStore(await assistantSessionDirectory(dataDir)),collectionControl:createCollectionControl({baseUrl:process.env.JOB_PUBLIC_ORIGIN||`http://${host}:${port}`,storageDir:dataDir,dataDiskDir:path.dirname(knowledge.filename),getCities:()=>Object.keys(zhaopinCities)})});
-const resumeMatching=createResumeMatching({dataDir,store:assistantStore,catalog:()=>insightSupervised.catalog()});
+const sharedJdProfiles=createSemanticProfileSource({database:knowledge.filename,cloud:semanticCloud,dataDir});
+const {vectorMatchingVersion}=await import('../work/resume_vector_matching.mjs');
+const resumeMatching=createResumeMatching({dataDir,engine:vectorMatchingVersion,typedMatching:true,semanticProfiles:sharedJdProfiles,store:assistantStore,catalog:()=>insightSupervised.catalog(),skillSchema:(role,snapshot)=>insightSupervised.matchingSkillSchema(role,snapshot)});
 const handleResumeMatching=createResumeMatchingHandler(resumeMatching);
+const assistantSessions=createAssistantSessionStore(await assistantSessionDirectory(dataDir),{database:knowledgeDatabasePath(dataDir)});
+const workspaceQuality=createQualityService({database:knowledge.filename});
+const assistantCollection=createCollectionControl({baseUrl:process.env.JOB_PUBLIC_ORIGIN||`http://${host}:${port}`,storageDir:dataDir,dataDiskDir:path.dirname(knowledge.filename),getCities:()=>Object.keys(zhaopinCities),sourceHistory:role=>role?targetTrainingReadiness.inspectSources(role):collectionSourceHistory(knowledge.filename,{taskDirectory:path.join(dataDir,'tasks'),includeArchived:true}),candidateReadiness:role=>targetTrainingReadiness.inspect(role,{allowPrepare:false}),publishedReadiness:role=>insightQueryStore.readiness({role},{schedule:false})});
+const targetTrainingReadiness=createTargetTrainingReadiness({directory:path.join(dataDir,'target_training_readiness'),history:()=>collectionSourceHistory(knowledge.filename,{taskDirectory:path.join(dataDir,'tasks')}),countSources:ids=>countCollectionSourceRows(knowledge.filename,ids),service:insightSupervised,modelFactory:runtimeDir=>createRecruiterModel({dataDir,runtimeDir})});
+const careerWorkspace=createCareerWorkspace({repository:assistantSessions,diagnosisModelFactory:({requestId})=>createRecruiterModel({dataDir,runtimeDir:path.join(matchingDirectory(),'diagnostics',requestId)}),trainingReadiness:(role,options)=>targetTrainingReadiness.inspect(role,options),queryReadiness:role=>insightQueryStore.readiness({role},{schedule:false}),collectionControl:assistantCollection,removeClassifier:(role,options)=>insightSupervised.removeRole(role,options),catalog:()=>insightSupervised.catalog(),quality:async options=>(await workspaceQuality.report(options)).report,matching:resumeMatching,training:insightTrainingQueue,rows:async()=>(await knowledge.status({synchronize:false})).rows,startAnalysis:startInsight,analysisSelection:selectedInsightSnapshot,analysisReport:async key=>{const report=await insightReportCache.load(key);if(!report)throw Error('分析快照不存在');return JSON.parse(report.raw);}});
+const assistantCredentials=createAssistantCredentialStore(path.join(dataDir,'assistant_private','model.json'));
+const insightQueryStore=createInsightQueryStore({dataDir,semanticProfiles:sharedJdProfiles,database:knowledge.filename,catalog:()=>insightSupervised.catalog(),models:()=>insightSupervised.assistantModels()});
+const {createConsultationPreparation}=await import('../work/consultation-preparation.mjs');
+const consultationPreparation=createConsultationPreparation({directory:path.join(dataDir,'assistant_private','preparation'),repository:assistantSessions,store:insightQueryStore,collection:assistantCollection,training:insightTrainingQueue,semantic:semanticCloud,sourceProbe:role=>targetTrainingReadiness.inspectSources(role),candidateProbe:role=>targetTrainingReadiness.inspect(role),pool:role=>targetTrainingReadiness.inspect(role,{allowPrepare:false})});
+const insightQueryAgent=createInsightQueryAgent({repository:assistantSessions,store:insightQueryStore,workspace:careerWorkspace,collection:assistantCollection,preparation:consultationPreparation,database:knowledge.filename,interviewStore:interviewKnowledge,getModel:()=>assistantCredentials.load()});
+const {createMixedCareerAgent}=await import('../work/mixed-career-agent.mjs');
+const mixedCareerAgent=createMixedCareerAgent({repository:assistantSessions,matching:resumeMatching,store:insightQueryStore,workspace:careerWorkspace,semanticProfiles:sharedJdProfiles,skillSchema:(role,snapshot)=>insightSupervised.matchingSkillSchema(role,snapshot),modelFactory:({requestId})=>createRecruiterModel({dataDir,runtimeDir:path.join(matchingDirectory(),'career-plans',requestId)})});
+const handleJobAssistant = createAssistantHandler(assistantStore,assistantCredentials,{attachmentUsageDir:path.join(dataDir,'assistant_private','ocr-usage'),preparation:consultationPreparation,mixedAgent:mixedCareerAgent,getRoleCatalog:()=>insightSupervised.catalog(),queryRoleCatalog:q=>insightQueryStore.queryCatalog(q),insightAgent:insightQueryAgent,workspace:careerWorkspace,intentRecognition:true,interviewStore:interviewKnowledge,repository:assistantSessions,collectionControl:assistantCollection});
 const latestExports=new Map();
 const active = new Map();
 const channelHolds=new Map(),channelOperations=new Set();
@@ -259,15 +286,17 @@ async function discoverInsightDatasets() {
 let insightStarting=false;
 async function reportSnapshotSelection(body){
   const inputFile=String(body.inputFile||'kb://all'),role=(await classifierScope(inputFile,body.role)).role;
+  const automaticInput=inputFile==='kb://all'?handleKnowledge.processing.published():null;
+  if(inputFile==='kb://all'&&!automaticInput)throw Error('采集数据正在自动清洗，请稍后查看岗位洞察');
   const model=await insightSupervised.resolveAnalysis(inputFile,role,{mode:body.classifierMode||'qualified',runId:body.classifierRunId});
   const classifier=model?{...model,artifact_sha256:model.sha256}:roleClassifier(role)?.metadata;
   if(!classifier)throw Error('该岗位尚无可用分类器');
   const semantics=model?.experimental?await insightSupervised.trialSemantics(model):await semanticCloud.resolve(inputFile,role,model);
   const processedInput=inputFile.startsWith('kb://processed/');
-  const context=(inputFile==='kb://all'||processedInput)&&body.analysisMode==='full'?insightSnapshotContext({inputFile,role,classifier,semanticCloud:semantics,analysisMode:'full',sheetName:String(body.sheetName||'岗位数据').trim()||'岗位数据'}):null;
-  const currentRows=context?(processedInput?readProcessingBatch(dataDir,new URL(inputFile).pathname.slice(1),{metadataOnly:true}).ready:(await knowledge.status({synchronize:false})).rows):null;
+  const context=(inputFile==='kb://all'||processedInput)&&body.analysisMode==='full'?insightSnapshotContext({inputFile,role,classifier,semanticCloud:semantics,analysisMode:'full',sheetName:String(body.sheetName||'岗位数据').trim()||'岗位数据',processingRulesHash:automaticInput?.run.rulesHash}):null;
+  const currentRows=context?(automaticInput?automaticInput.run.ready:readProcessingBatch(dataDir,new URL(inputFile).pathname.slice(1),{metadataOnly:true}).ready):null;
   const legacySemanticModifiedAt=context&&semantics?.file?(await fs.stat(semantics.file)).mtimeMs:0;
-  return {role,model,semantics,context,currentRows,snapshot:context?insightSnapshots.find(context,currentRows,{legacySemanticModifiedAt}):null};
+  return {role,model,semantics,context,currentRows,dataInput:automaticInput?.inputFile||inputFile,snapshot:context?insightSnapshots.find(context,currentRows,{legacySemanticModifiedAt}):null};
 }
 async function selectedInsightSnapshot(body){
   if(body.inputFile&&body.inputFile!=='kb://all'&&!/^kb:\/\/processed\/[a-f0-9-]{36}$/.test(body.inputFile))throw Error('请选择全岗位知识库或已完成的清洗批次');
@@ -312,7 +341,7 @@ async function prepareInsight(body) {
     if (transferSource.dataset.path.toLowerCase() !== inputFile.toLowerCase()) throw new Error('洞察文件不是该任务的当前交付文件，请重新点击“用于岗位洞察”');
   }
   let analysisInputFile=inputFile;
-  if(nativeInput){const snapshot=await createKnowledgeSnapshot(dataDir,inputFile);analysisInputFile=snapshot.uri;if(transferSource)transferSource.dataset.expectedRows=snapshot.rows;}
+  if(nativeInput){const snapshot=await createKnowledgeSnapshot(dataDir,selected.dataInput);analysisInputFile=snapshot.uri;if(transferSource)transferSource.dataset.expectedRows=snapshot.rows;}
   if(transferSource?.dataset.resolution==='latest_snapshot'){
     const sourceTask=tasks.find(item=>item.id===transferSource.taskId);
     const refreshed=await updateUnifiedDataset(sourceTask,{publishCsv:true});
@@ -482,6 +511,8 @@ async function runChild(task, stage, pipeline = false) {
       await synchronizeCollectionGoal(task);
       const plan=await prepareStructuredCollection(task);
       if(cancelled()){startingStages.delete(task.id);return {paused:true};}
+      await setTask(task.id,{collectionCityCoverage:plan.cityCoverage});
+      for(const warning of plan.warnings)await appendLog(task.id,`[渠道城市范围] ${warning}\n`);
       await appendLog(task.id,`\n[接口执行计划] ${plan.channels.map(channel=>channel.key+':'+channel.mode+(channel.maxPages?'，最多'+channel.maxPages+'页':'')).join('；')}\n`);
       if(plan.changes.length)await appendLog(task.id,`[旧任务配置升级] ${plan.changes.join('；')}；原断点和自定义限额保留。\n`);
     }
@@ -518,7 +549,7 @@ async function runChild(task, stage, pipeline = false) {
       active.delete(task.id);
       if (wasPaused) {
         await appendLog(task.id, `\n[已暂停] 下次运行将复用同一输出目录和断点文件。\n`);
-        await setTask(task.id, { status: 'paused', message: '已暂停，可从断点续爬', pipeline: false, lastStage: stage });
+        await setTask(task.id, { status: 'paused', message: code===0?'已暂停：在途请求已结束，数据和断点已保存，可继续补详情':'采集已停止，但收尾存在异常；请核对日志与断点后续采', pipeline: false, lastStage: stage });
         resolve({ paused: true, userPaused: true, code, signal });
       } else if (code === 43 || nativeCrashMessage(code)) {
         const message=code === 43?'系统资源不足，采集已安全暂停；请释放资源后从当前阶段断点续采':nativeCrashMessage(code);
@@ -550,10 +581,23 @@ async function runChild(task, stage, pipeline = false) {
 // Resume exactly one channel from the current checkpoint set. The public
 // collector receives a selective round, so other blocked channels are not
 // touched and cannot overwrite this channel's manual-verification result.
+async function pausePlatform(task,platform){
+  if(!['shixiseng','iguopin','mohrss','job51','zhaopin','jobonline'].includes(platform)||!task.platforms?.includes(platform))throw Object.assign(Error('该渠道未启用或不支持独立暂停'),{status:400});
+  const running=active.get(task.id);
+  if(!running)throw Object.assign(Error('当前没有运行中的采集进程，请刷新状态'),{status:409});
+  const result=await running.control.request('pause',platform);
+  await appendLog(task.id,`\n[单渠道暂停] ${platform}：${result.state==='pausing'?'等待当前请求结束':'已暂停'}；其他渠道继续运行。\n`);
+  return {...result,message:result.state==='pausing'?'已请求暂停该平台，当前请求结束后暂停；其他平台继续采集':'该平台已暂停，其他平台继续采集'};
+}
+
 async function resumePlatform(task, platform) {
   if (!['shixiseng','iguopin','mohrss','job51','zhaopin','jobonline'].includes(platform)||!task.platforms?.includes(platform)) throw Object.assign(Error('该渠道未启用或不支持恢复'), {status: 400});
   if(tasks.some(other=>other.id!==task.id&&other.platforms?.includes(platform)&&(platformCollectionActive(other,platform)||channelHolds.has(other.id+':'+platform))))throw Object.assign(Error('其他任务正在使用该平台，请稍后续采'),{status:409});
   const running=active.get(task.id);
+  if(!running||['completed','failed','idle'].includes(running.control.state(platform))){
+    const {requestInteractionRetry}=await import('../work/channel_interaction_retry.mjs');
+    await requestInteractionRetry(task,platform);
+  }
   if(running){
     const key=task.id+':'+platform,held=channelHolds.get(key);
     const resumed=await running.control.request('resume',platform,held?.token);
@@ -579,7 +623,7 @@ async function resumePlatform(task, platform) {
 function platformCollectionActive(task, platform) {
   const running = active.get(task.id);
   if (running) {
-    if(running.control?.supported)return running.control.state(platform)==='running';
+    if(running.control?.supported)return ['running','pausing','paused'].includes(running.control.state(platform));
     const platforms = Array.isArray(running.platforms) ? running.platforms : [];
     return platforms.length === 0 || platforms.includes(platform);
   }
@@ -785,7 +829,7 @@ async function createTask(body) {
         cities: cityNames.map((name) => ({ name, code: job51Cities[name] })).filter((item) => item.code),
         maxPages: 100,
       },
-      jobonline: { enabled: platforms.includes('jobonline'), cities: cityNames.map(name=>({name,code:jobonlineCities[name]})).filter(item=>item.code), maxRows: collectUntilExhausted?100000:Math.min(candidateTarget,2000) },
+      jobonline: { ...jobonlineCityConfig({maxRows:collectUntilExhausted?100000:Math.min(candidateTarget,2000)},cityNames),...(!platforms.includes('jobonline')?{enabled:false,cityScopeDisabled:false}:{}) },
       iguopin: { enabled: platforms.includes('iguopin'), cities: [{ name: '全国', code: '' }], maxPages: collectUntilExhausted?250:25, maxRows: collectUntilExhausted?5000:Math.min(candidateTarget,2500) },
       mohrss: { enabled: platforms.includes('mohrss'), cities: [{ name: '全国', code: '' }], maxPages: collectUntilExhausted?400:40, maxRows: collectUntilExhausted?8000:Math.min(candidateTarget,2500) },
     },
@@ -900,14 +944,17 @@ async function metricsFor(task) {
   const channelDiagnostics=deriveChannelDiagnostics(task,manifest,{liveCollection});
   for(const key of task.platforms||[])channelDiagnostics[key]=verificationDiagnostic(channelDiagnostics[key],verification[key]);
   const channelHeartbeats=deriveChannelHeartbeats(task,{records:native.channelHeartbeats,diagnostics:channelDiagnostics,verification,runStartedAt:active.get(task.id)?.startedAt});
+  const ingestion=task.platforms?.includes('job51')?await readDurableCollectorStatus(task.outputDir,task.id):null;
   const jobonlineSession=task.platforms?.includes('jobonline')?await jobonlineLogin.status():undefined;
-  if(jobonlineSession&&jobonlineSession.state!=='verified'){
-    channelDiagnostics.jobonline={status:'manual',label:jobonlineSession.label,reason:'请在 Edge 登录就业在线，验证后继续采集更多岗位',code:'session_required'};
-    channelHeartbeats.jobonline={...channelHeartbeats.jobonline,state:'blocked',label:jobonlineSession.label,reason:channelDiagnostics.jobonline.reason,code:'session_required',requiresManual:true};
+  const sessionDiagnostic=jobonlineSessionDiagnostic(jobonlineSession);
+  if(sessionDiagnostic){
+    channelDiagnostics.jobonline=sessionDiagnostic;
+    channelHeartbeats.jobonline={...channelHeartbeats.jobonline,state:'blocked',label:sessionDiagnostic.label,reason:sessionDiagnostic.reason,code:sessionDiagnostic.code,requiresManual:true};
   }
+
   return {
     publicRows, zhaopinRows, yupaoRows, bossRows, finalRows, knowledgeRows,liveCollection,jobStats,jobStatsError,
-    channelDiagnostics,channelHeartbeats,channelVerification:verification,jobonlineSession,
+    channelDiagnostics,channelHeartbeats,channelIngestion:ingestion?{job51:ingestion}:{},channelVerification:verification,jobonlineSession,
     validRows:jobStats?.completeRows??null,
     hasFinalResult:Boolean(quality),finalResultMessage:quality?'本任务最终结果':'本任务尚未生成最终结果',
     candidates: counts.candidates,
@@ -930,6 +977,10 @@ async function publicTask(task) {
   const browserSession=await readManualSession(task);
   return {
     id: task.id, label: task.label, primaryKeyword: task.primaryKeyword, keywords: task.keywords,adaptiveSearch:task.adaptiveSearch!==false,
+    channelControls:Object.fromEntries(task.platforms.filter(key=>['shixiseng','iguopin','mohrss','job51','zhaopin','jobonline'].includes(key)).map(key=>{
+      const state=running?.control?.state(key)||'idle',supported=Boolean(running?.control?.pauseSupported);
+      return [key,{state,supported,canPause:supported&&['running','queued'].includes(state),canResume:supported&&state==='paused',reason:running&&!supported?'本轮进程未加载独立暂停功能，下次启动采集后可用':null}];
+    })),
     targetRows: task.targetRows, candidateTarget: task.candidateTarget, collectUntilExhausted:untilExhausted(task),collectionGoal:task.collectionGoal, cities: task.cities, platforms: task.platforms.filter(key=>key!=='liepin'),
     transportMode:collectionMode(task),collectionTransportPolicy:collectionPolicyFor(task),availablePlatforms:task.platforms.filter(key=>collectionChannelAvailable(key,task)),pausedPlatforms:task.platforms.filter(key=>key!=='liepin'&&!collectionChannelAvailable(key,task)).map(key=>({key,reason:collectionChannelPauseReason(key)})),
     hybridCollection:await fs.readFile(path.join(task.outputDir,'混合采集状态.json'),'utf8').then(JSON.parse).then(s=>s.task_id===task.id?s:null).catch(()=>null),
@@ -938,7 +989,7 @@ async function publicTask(task) {
     browserSession:null,
     interviews:await readInterviewSnapshot(task),
     latestExport:await fs.readFile(path.join(task.outputDir,'最新导出状态.json'),'utf8').then(JSON.parse).catch(()=>null),
-    collectionIssues:task.collectionIssues||[],collectionStopReason:task.collectionStopReason||null,
+    collectionIssues:task.collectionIssues||[],collectionStopReason:task.collectionStopReason||null,collectionCityCoverage:task.collectionCityCoverage||{},
     collectionSchedule:await fs.readFile(path.join(task.outputDir,'采集调度状态.json'),'utf8').then(JSON.parse).then(state=>state.task_id===task.id?state:null).catch(()=>null),
     runningSeconds: running ? Math.floor((Date.now() - running.startedAt) / 1000) : 0,
     metrics: await metricsFor(task),
@@ -969,7 +1020,7 @@ async function serveStatic(req, res, pathname) {
   try {
     const content = await fs.readFile(target);
     const ext = path.extname(target);
-    const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json; charset=utf-8', '.geojson': 'application/geo+json; charset=utf-8' };
+    const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.wasm':'application/wasm', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json; charset=utf-8', '.geojson': 'application/geo+json; charset=utf-8' };
     res.writeHead(200, { 'content-type': types[ext] || 'application/octet-stream', 'cache-control': 'no-cache' });
     res.end(content);
   } catch { json(res, 404, { error: '未找到' }); }
@@ -981,6 +1032,8 @@ const server = http.createServer(async (req, res) => {
   const pathname = decodeURIComponent(requestUrl.pathname);
   try {
     if(process.env.JOB_WORKER_TOKEN&&req.method==='GET'&&pathname==='/_worker/health')return json(res,200,{worker:true,pid:process.pid});
+    if(req.method==='GET'&&['/api/job-uie/status','/api/job-extraction/status'].includes(pathname))return json(res,200,await backgroundUieStatus(dataDir));
+    if(req.method==='GET'&&['/api/job-uie/profile','/api/job-extraction/profile'].includes(pathname))return json(res,200,await backgroundJobProfile(dataDir,requestUrl.searchParams.get('key')));
     if(process.env.JOB_WORKER_TOKEN&&req.method==='POST'&&pathname==='/_worker/shutdown'){json(res,200,{ok:true});setImmediate(()=>process.emit('SIGTERM'));return;}
     if(await handleCollectionKeywords(req,res,pathname))return;
     if(/^\/api\/browser(?:\/|$)/.test(pathname))return json(res,410,{error:'求职浏览器功能已移除',code:'FEATURE_REMOVED'});
@@ -1000,7 +1053,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && /^\/(?:platforms|labels)(?:\/|$)/.test(pathname)) {
       res.writeHead(302, { location: '/tasks', 'cache-control': 'no-store' });res.end();return;
     }
-    if (await handleResumeMatching(req,res,pathname)||await handleRoleDiscovery(req,res,pathname)||await handleInsightTraining(req,res,pathname)||await handleSemanticCloud(req,res,pathname)||await handleInsightClassifier(req,res,pathname)||await handleInterviewClassifier(req,res,pathname)||await handleKnowledge(req,res,pathname)||await handleJobAssistant(req, res, pathname)) return;
+    if (await handleCollectionReadiness(req,res,pathname)||await handleResumeMatching(req,res,pathname)||await handleRoleDiscovery(req,res,pathname)||await handleInsightTraining(req,res,pathname)||await handleSemanticCloud(req,res,pathname)||await handleInsightClassifier(req,res,pathname)||await handleInterviewClassifier(req,res,pathname)||await handleKnowledge(req,res,pathname)||await handleJobAssistant(req, res, pathname)) return;
     if (req.method === 'GET' && pathname === '/api/insights/datasets') {
       return json(res, 200, { root: knowledge.filename, catalog: 'knowledge-v1', datasets: await discoverInsightDatasets() });
     }
@@ -1230,15 +1283,18 @@ const server = http.createServer(async (req, res) => {
     // Backward/comfortable alias: the UI has historically used the short
     // `/channels/:platform/resume` form. Keep it so an older cached console
     // does not turn a successful verification into a 404.
-    const platformResumeMatch=pathname.match(/^\/api\/tasks\/([^/]+)\/channels\/(shixiseng|iguopin|mohrss|job51|zhaopin|jobonline)\/resume$/);
+    const platformResumeMatch=pathname.match(/^\/api\/tasks\/([^/]+)\/channels\/(shixiseng|iguopin|mohrss|job51|zhaopin|jobonline)\/(resume|pause)$/);
     if(req.method==='POST'&&platformResumeMatch){
       const origin=`http://${req.headers.host}`,local=new URL(origin);
       if(!['127.0.0.1','localhost'].includes(local.hostname)||local.port!==String(port)||req.headers['sec-fetch-site']==='cross-site'||req.headers.origin&&req.headers.origin!==local.origin)return json(res,403,{error:'仅允许当前本机控制台恢复采集'});
       if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))return json(res,415,{error:'请使用本机 JSON 操作'});
-      const [,id,platform]=platformResumeMatch,task=taskById(tasks,id);
+      const [,id,platform,operation]=platformResumeMatch,task=taskById(tasks,id);
       if(!task)return json(res,404,{error:'任务不存在'});
       await bodyJson(req);
-      try{channelVerification.assertAvailable({...task,platforms:[platform]});return json(res,202,await resumePlatform(task,platform));}
+      try{
+        if(operation==='pause')return json(res,202,await pausePlatform(task,platform));
+        channelVerification.assertAvailable({...task,platforms:[platform]});return json(res,202,await resumePlatform(task,platform));
+      }
       catch(error){return json(res,error.status||409,{error:error.status?error.message:`恢复采集未完成：${error.message}`});}
     }
     const pureManualMatch=pathname.match(/^\/api\/tasks\/([^/]+)\/channels\/(job51|liepin|zhaopin)\/manual-browser\/open$/);
@@ -1317,18 +1373,17 @@ const server = http.createServer(async (req, res) => {
       }
       if (action === 'pause') {
         const running = active.get(id);
+        if(running&&!running.control?.gracefulStopSupported)return json(res,409,{error:'当前阶段尚不支持平滑暂停，未强制中断；请等待该阶段完成后重试。'});
         const cancelledPipeline=pipelineRuns.cancel(id);
         if (!running){
           if(!cancelledPipeline)return json(res,409,{error:'任务当前未运行'});
           await setTask(id,{status:'paused',pipeline:false,message:'已暂停，后续轮次不会启动；已保存数据和断点保留'});
           return json(res,202,{ok:true,message:'已暂停流水线'});
         }
-        await setTask(id, { status: 'stopping', message: '正在安全停止当前进程' });
-        if (process.platform === 'win32') {
-          const killer = spawn('taskkill', ['/PID', String(running.child.pid), '/T', '/F'], { windowsHide: true });
-          killer.on('error', () => running.child.kill('SIGTERM'));
-        } else running.child.kill('SIGTERM');
-        return json(res, 202, { ok: true, message: '正在暂停；当前未落盘的小段将在续爬时自动重采并去重' });
+        await setTask(id, { status: 'stopping', message: '正在暂停：停止派发新请求，等待在途请求结束并保存数据和断点' });
+        try{await running.control.request('stopAll');}
+        catch(error){await appendLog(id,`\n[暂停待核对] ${error.message}；未强制结束采集进程。\n`);throw error;}
+        return json(res, 202, { ok: true, message: '正在暂停：在途请求完成并保存后进入已暂停；未请求的详情保留待续采' });
       }
       if (action === 'open') {
         spawn('explorer.exe', [task.outputDir], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
@@ -1368,6 +1423,16 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(port, host, () => {
+  const checkEmptyJdCleanup=()=>{
+    try{if(readEmptyJdPolicy(dataDir).enabled&&!active.size&&!startingStages.size)void knowledge.sync({refresh:false}).catch(error=>console.error('[空正文清理]',error.message));}
+    catch(error){console.error('[空正文清理配置]',error.message);}
+  };
+  setInterval(checkEmptyJdCleanup,60000).unref();checkEmptyJdCleanup();
+  startBackgroundUieWatchdog(dataDir);
+  startSemanticIndexWatchdog(dataDir);
+  consultationPreparation.start();
+  handleKnowledge.processing.startAutomatic();
+  insightQueryStore.start();
   console.log(`岗位采集控制台已启动：${consoleUrl()}`);
   console.log(`任务数据：${dataDir}`);
   if (process.env.JOB_UI_START_WORKER !== '0') spawn(process.execPath,[path.join(root,'work','unified_collection_worker.mjs'),consoleUrl()],{cwd:root,stdio:'ignore',windowsHide:true}).unref();
@@ -1390,11 +1455,13 @@ server.on('error', async (error) => {
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
+    void handleKnowledge.processing.close();
+    insightQueryStore.close();
+    consultationPreparation.close();
     assistantStore.close();
     void resumeMatching.close();
     void insightSupervised.cancel();
     void semanticCloud.cancel();
-    void interviewSupervised.dispose();
     for (const { child } of active.values()) child.kill('SIGTERM');
     if (activeInsight?.child) activeInsight.child.kill('SIGTERM');
     server.close(() => process.exit(0));

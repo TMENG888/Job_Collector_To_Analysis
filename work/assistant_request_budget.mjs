@@ -12,8 +12,15 @@ export function waitForRequest(operation,signal){
 }
 export function requestBudget(res,timeoutMs=180000){
   const controller=new AbortController();
+  const started=Date.now();let timer;
   const cancel=()=>controller.abort(new Error('本轮已停止'));
-  const timer=setTimeout(()=>controller.abort(Object.assign(new Error(`本轮请求超过 ${Math.ceil(timeoutMs/1000)} 秒，已停止等待；请核对会话记录，不会自动重试。`),{code:'ASSISTANT_REQUEST_TIMEOUT'})),timeoutMs);
-  timer.unref?.();res.once('close',cancel);
-  return {signal:controller.signal,wait:operation=>waitForRequest(operation,controller.signal),dispose(){clearTimeout(timer);res.off('close',cancel);}};
+  const setTimeoutMs=value=>{
+    if(!Number.isFinite(value)||value<=0)throw Error('请求时限无效');
+    if(controller.signal.aborted)return;
+    clearTimeout(timer);
+    timer=setTimeout(()=>controller.abort(Object.assign(new Error(`本轮请求超过 ${Math.ceil(value/1000)} 秒，已取消后续处理；请核对会话记录，不会自动重试。`),{code:'ASSISTANT_REQUEST_TIMEOUT'})),Math.max(0,value-(Date.now()-started)));
+    timer.unref?.();
+  };
+  setTimeoutMs(timeoutMs);res.once('close',cancel);
+  return {signal:controller.signal,setTimeoutMs,wait:operation=>waitForRequest(operation,controller.signal),dispose(){clearTimeout(timer);res.off('close',cancel);}};
 }

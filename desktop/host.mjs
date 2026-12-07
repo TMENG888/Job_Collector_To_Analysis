@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {checkedZoom,nextZoom,zoomShortcut} from './zoom.mjs';
 import {checkedBaseURL,workspaceURL,isWorkspaceURL,workspaceViewForURL,isRecruitingURL,viewBounds,COMMANDS} from './policy.mjs';
+import {installSourceBrowser} from './source-browser.mjs';
 
 const here=path.dirname(fileURLToPath(import.meta.url)),shellURL=pathToFileURL(path.join(here,'index.html')).href;
 const preferences={nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,allowRunningInsecureContent:false,navigateOnDragDrop:false};
@@ -18,10 +19,11 @@ export async function createDesktop({runtime,baseURL=process.env.JOB_DESKTOP_BAS
   localSession.setPermissionRequestHandler((_w,_p,done)=>done(false));localSession.setPermissionCheckHandler(()=>false);
   const workspace=new WebContentsView({webPreferences:{...preferences,session:localSession,preload:path.join(here,'workspace-preload.cjs')}});
   window.contentView.addChildView(workspace);
-  let workspaceRoute='insights',workspaceStatus='loading',workspaceError='',workspaceTimer=null,disposed=false;
+  const sourceBrowser=installSourceBrowser({window,workspace,base});
+  let workspaceRoute='assistant',workspaceStatus='loading',workspaceError='',workspaceTimer=null,disposed=false;
   function state(){return {version:'0.2.0',mode:'workspace',workspaceRoute,workspaceStatus,workspaceError,zoomFactor,baseURL:base,tabs:[]};}
   function emit(){if(!disposed&&!window.isDestroyed())window.webContents.send('job-desktop:state',state());}
-  function layout(){if(window.isDestroyed())return;const [width,height]=window.getContentSize();workspace.setVisible(workspaceStatus!=='error');workspace.setBounds(viewBounds(width,height,'workspace',zoomFactor));}
+  function layout(){if(window.isDestroyed())return;const [width,height]=window.getContentSize();workspace.setVisible(workspaceStatus!=='error');workspace.setBounds(viewBounds(width,height,'workspace',zoomFactor));sourceBrowser.layout();}
   function applyZoom(){for(const content of [window.webContents,workspace.webContents])if(!content.isDestroyed())content.setZoomFactor(zoomFactor);layout();}
   function changeZoom(direction){
     zoomFactor=nextZoom(zoomFactor,direction);applyZoom();emit();
@@ -66,12 +68,12 @@ export async function createDesktop({runtime,baseURL=process.env.JOB_DESKTOP_BAS
   workspace.webContents.on('render-process-gone',()=>failed('本地页面进程已退出，请点击重新加载'));
   window.webContents.on('will-navigate',event=>event.preventDefault());window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   window.on('resize',layout);
-  window.on('closed',()=>{disposed=true;clearTimeout(workspaceTimer);ipcMain.removeHandler('job-desktop:command');ipcMain.removeListener('job-desktop:workspace-view',onWorkspaceView);if(!workspace.webContents.isDestroyed())workspace.webContents.close();});
+  window.on('closed',()=>{disposed=true;clearTimeout(workspaceTimer);sourceBrowser.dispose();ipcMain.removeHandler('job-desktop:command');ipcMain.removeListener('job-desktop:workspace-view',onWorkspaceView);if(!workspace.webContents.isDestroyed())workspace.webContents.close();});
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     {label:'编辑',submenu:[{role:'undo'},{role:'redo'},{type:'separator'},{role:'cut'},{role:'copy'},{role:'paste'},{role:'selectAll'}]},
     {label:'查看',submenu:[{label:'刷新当前页面',accelerator:'F5',click:()=>workspace.webContents.reload()},{type:'separator'},{id:'workspace-zoom-in',label:'放大',accelerator:'CommandOrControl+=',click:()=>changeZoom('in')},{id:'workspace-zoom-out',label:'缩小',accelerator:'CommandOrControl+-',click:()=>changeZoom('out')},{id:'workspace-zoom-reset',label:'恢复 100%',accelerator:'CommandOrControl+0',click:()=>changeZoom('reset')},{type:'separator'},{role:'togglefullscreen'}]},
     {label:'窗口',submenu:[{role:'minimize'},{role:'close'}]}
   ]));
   await window.loadFile(path.join(here,'index.html'));load(workspaceURL(base,workspaceRoute));applyZoom();emit();if(visible)window.show();
-  return {window,workspace,command,state,runtime};
+  return {window,workspace,command,state,runtime,sourceBrowser};
 }

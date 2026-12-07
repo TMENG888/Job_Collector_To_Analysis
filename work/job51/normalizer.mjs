@@ -3,7 +3,7 @@ export function normalize51Records(records,keyword,city,total,{htmlToText,collec
     platform:'前程无忧',query_keyword:keyword,query_city:city.name,job_id:String(row.jobId),job_name:row.jobName,
     company_id:row.encCoId,company_name:row.fullCompanyName||row.companyName,salary:row.provideSalaryString,
     city:row.jobAreaLevelDetail?.cityString||row.jobAreaString,district:row.jobAreaLevelDetail?.districtString||'',experience:row.workYearString,
-    education:row.degreeString,employment_type:row.isIntern?'实习':row.jobType,company_nature:row.companyTypeString,
+    education:row.degreeString,employment_type:[row.jobType,row.isIntern?'实习':''].filter(Boolean).join(' | '),employment_type_code:row.jobType,employment_source:{jobType:row.jobType,isIntern:row.isIntern},company_nature:row.companyTypeString,
     company_size:row.companySizeString,industry:row.companyIndustryType1Str||row.industryType1Str,publish_time:row.issueDateString,
     refresh_time:row.updateDateTime||row.confirmDateString,deadline:'',tags:(row.jobTags||[]).join(' | '),
     skills:(row.sesameLabelList||[]).map(item=>item.label||item.name||item).join(' | '),job_description:htmlToText(row.jobDescribe),

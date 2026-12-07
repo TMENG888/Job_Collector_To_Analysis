@@ -6,19 +6,42 @@ export function collapseAssistantEvidence(supplement,turn){
     if(child.matches('.assistant-warning,[data-action-state="pending"],[data-action-state="executing"]'))visible.push(child);
     else record.append(child);
   }
-  supplement.replaceChildren(...visible,record);return record;
+  supplement.replaceChildren(...visible,...(record.children.length>1?[record]:[]));return record;
 }
+
+const processObservers=new WeakMap();
+export function foldAssistantProcess(item,turn){
+  let process=item.querySelector('.assistant-live-run');
+  if(!process){process=document.createElement('details');process.className='assistant-live-run';process.dataset.state='completed';const summary=document.createElement('summary');summary.textContent=Number.isFinite(turn.duration_ms)?`用时 ${formatDuration(turn.duration_ms)} · 查看处理过程`:'查看处理过程';process.append(summary);item.querySelector('.assistant-message-text').before(process);}
+  const pending='[data-action-state="pending"],[data-action-state="editing"],[data-action-state="executing"],[data-preparation-card][data-status="pending"],[data-preparation-card][data-status="paused"],[data-workspace-operation="training"],[data-workspace-decisions]:not([hidden]),.assistant-warning';
+  const moveSettled=()=>{
+    for(const node of [...process.children])if(node.matches(pending)||node.querySelector(pending))item.append(node);
+    for(const node of [...item.children]){
+      if(node===process||!node.matches('.assistant-message-evidence,[data-operation-usage],.cw-turn-results,.cw-result-link,[data-preparation-card]'))continue;
+      if(node.matches(pending)||node.querySelector(pending))continue;
+      process.append(node);
+    }
+    const empty=![...process.children].some(node=>node.tagName!=='SUMMARY'&&!node.hidden&&(node.textContent.trim()||node.querySelector('button,progress,img,svg')));
+    if(process.hidden!==empty)process.hidden=empty;
+  };
+  moveSettled();
+  if(!processObservers.has(item)){const observer=new MutationObserver(moveSettled);observer.observe(item,{subtree:true,attributes:true,attributeFilter:['hidden','data-status','data-action-state','data-workspace-operation']});processObservers.set(item,observer);}
+  process.open=false;
+}
+
+function formatDuration(ms){const seconds=Math.floor(ms/1000);return seconds>=60?`${Math.floor(seconds/60)}分${seconds%60}秒`:`${seconds}秒`;}
+const operationNames={prepare_profile:'准备个人画像',read_profile:'读取个人画像',match_jobs:'召回合适岗位',verify_jobs:'核验岗位与个人证据',query_market:'查询市场数据',compose_answer:'整理比较与建议'};
 
 // Live execution is an observable status feed, not a model's private reasoning.
 export function createLiveAssistantRun(item,{labels={},renderMarkdown,onUpdate=()=>{}}){
   const text=item.querySelector('.assistant-message-text'),panel=document.createElement('details');
   panel.className='assistant-live-run';panel.open=true;panel.dataset.state='running';
   const summary=document.createElement('summary'),title=document.createElement('span'),clock=document.createElement('small');
-  title.textContent='正在开始本轮任务';title.setAttribute('role','status');clock.setAttribute('aria-hidden','true');summary.append(title,clock);
+  title.textContent='正在开始本轮任务';title.setAttribute('role','status');title.setAttribute('aria-live','polite');clock.setAttribute('aria-hidden','true');summary.append(title,clock);
   const plan=document.createElement('p');plan.className='assistant-live-plan';plan.hidden=true;
   const list=document.createElement('ol');list.className='assistant-live-tools';panel.append(summary,plan,list);text.before(panel);text.textContent='';item.setAttribute('aria-busy','true');
   const entries=new Map(),began=Date.now();let buffer='',shown=0,timer=null,started=0,ended=false;
-  const tick=setInterval(()=>{clock.textContent=`${Math.floor((Date.now()-began)/1000)} 秒`;},1000);
+  const tick=setInterval(()=>{clock.textContent=formatDuration(Date.now()-began);},1000);
   function draw(){
     timer=null;const letters=Array.from(buffer);
     const flush=document.hidden||Date.now()-started>2500;
@@ -29,16 +52,24 @@ export function createLiveAssistantRun(item,{labels={},renderMarkdown,onUpdate=(
   function append(value){buffer+=String(value||'');if(buffer.length>100000)throw new Error('回答长度超出显示上限');if(!started)started=Date.now();if(!timer)draw();}
   function step(event){
     let entry=entries.get(event.id);if(!entry){entry=document.createElement('li');entry.dataset.state='running';list.append(entry);entries.set(event.id,entry);}
-    const name=labels[event.tool]||event.tool||'系统工具',complete=event.type==='tool_end';
-    entry.dataset.state=complete?(event.status==='failed'||event.status==='invalid_arguments'?'failed':'completed'):'running';
-    const status=!complete?'调用中':event.status==='failed'?(event.phase==='validation'?'参数校验失败，未查数':event.phase==='retry_guard'?'已拦截重复调用':'执行失败'):event.status==='clarification'?'待补充条件':event.tool==='collection_prepare_action'?'方案已准备，尚未执行':'已返回';
-    entry.textContent=`${name} · ${status}${complete&&Number(event.rows)>0?' · '+Number(event.rows).toLocaleString('zh-CN')+' 条':''}${Number.isFinite(event.duration_ms)?' · '+(event.duration_ms/1000).toFixed(1)+' 秒':''}${complete&&event.status==='failed'&&event.message?' · '+event.message:''}`;
+    const name=operationNames[event.tool]||labels[event.tool]||event.tool||'系统工具',complete=event.type==='tool_end';
+    entry.dataset.state=complete?(['failed','blocked','invalid_arguments'].includes(event.status)?'failed':'completed'):'running';
+    const status=!complete?'调用中':event.status==='failed'?(event.phase==='validation'?'参数校验失败，未查数':event.phase==='retry_guard'?'已拦截重复调用':'执行失败'):event.status==='clarification'?'待补充条件':['collection_prepare_action','collection_edit_draft'].includes(event.tool)?'方案已准备，尚未执行':'已返回';
+    entry.textContent=`${event.target?event.target+' · ':''}${name} · ${event.status==='blocked'?'未完成':event.status==='skipped'?'无需执行':status}${complete&&Number(event.rows)>0?' · '+Number(event.rows).toLocaleString('zh-CN')+' 条':''}${Number.isFinite(event.duration_ms)?' · '+(event.duration_ms/1000).toFixed(1)+' 秒':''}${complete&&['failed','blocked'].includes(event.status)&&event.message?' · '+event.message:''}`;
     title.textContent=complete?'工具已返回，正在继续处理':`正在调用：${name}`;
   }
   return {
     event(event){
       if(ended)return;
-      if(event.type==='phase'||event.type==='answer_start')title.textContent=event.message||'正在处理';
+      if(event.type==='phase'||event.type==='answer_start'){
+        title.textContent=event.message||'正在处理';
+        if(event.message){const key='phase:'+event.phase;let note=entries.get(key);if(!note){note=document.createElement('li');note.dataset.state='completed';list.append(note);entries.set(key,note);}note.textContent=event.message;}
+      }
+      else if(event.type==='progress'){
+        let entry=entries.get(event.id);if(!entry){step({type:'tool_start',...event});entry=entries.get(event.id);}
+        let detail=entry.querySelector('p');if(!detail){detail=document.createElement('p');entry.append(detail);}detail.className='assistant-progress-detail';detail.textContent=(event.message||'正在处理')+(Number.isFinite(event.done)&&Number.isFinite(event.total)?` · ${event.done}/${event.total}`:'');
+        title.textContent=`${event.target?event.target+' · ':''}${event.message||'正在处理'}`;
+      }
       else if(event.type==='plan'){plan.hidden=false;plan.textContent='本轮计划：'+(event.steps||[]).join(' → ');}
       else if(event.type==='tool_start'||event.type==='tool_end')step(event);
       else if(event.type==='answer_delta')append(event.text);
@@ -53,7 +84,7 @@ export function createLiveAssistantRun(item,{labels={},renderMarkdown,onUpdate=(
       if(signal?.aborted)throw new Error('本轮已停止');
       this.stop(false);
     },
-    stop(failed=true){ended=true;clearInterval(tick);clearTimeout(timer);timer=null;panel.open=false;panel.dataset.state=failed?'failed':'completed';title.textContent=failed?'本轮已停止 · 展开查看已执行步骤':`本轮处理完成 · ${entries.size} 步工具`;item.setAttribute('aria-busy','false');
+    stop(failed=true){ended=true;clearInterval(tick);clearTimeout(timer);timer=null;panel.open=false;panel.dataset.state=failed?'failed':'completed';title.textContent=`用时 ${formatDuration(Date.now()-began)} · ${failed?'本轮已停止':'处理完成'}`;clock.textContent='展开过程';item.setAttribute('aria-busy','false');
       for(const entry of entries.values())if(entry.dataset.state==='running'){entry.dataset.state='failed';entry.textContent+='（连接中断，结果待核对）';}
     },
   };

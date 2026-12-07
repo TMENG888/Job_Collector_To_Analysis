@@ -213,3 +213,11 @@ body[data-view="insights"] .topbar h1 { font-size:25px; }
   #insightsView .insight-company-table th:nth-child(3),#insightsView .insight-company-table td:nth-child(3) { width:60px; text-align:right; }
   #insightsView .insight-company-table th:nth-child(n+4),#insightsView .insight-company-table td:nth-child(n+4) { display:none; }
 }
+
+#insightsView .employment-filter { min-width:0; margin:0; padding:0; border:0; grid-column:span 2; }
+#insightsView .employment-filter legend { font-size:12px; color:var(--muted); margin-bottom:5px; }
+#insightsView .employment-filter > div { display:flex; flex-wrap:wrap; gap:8px; }
+#insightsView .employment-filter label { display:flex; align-items:center; gap:6px; min-height:44px; padding:0 8px; border:1px solid var(--border); border-radius:6px; cursor:pointer; }
+#insightsView .employment-filter input { width:16px; height:16px; margin:0; }
+.employment-distribution { list-style:none; padding:0; }
+.employment-distribution li { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin:10px 0; }

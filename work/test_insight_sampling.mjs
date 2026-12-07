@@ -68,8 +68,9 @@ test('company diversity and source/background dedup preserve current-dataset sco
 
 test('sample readiness does not fabricate positives or relax split gates',()=>{
  const rows=Array.from({length:400},(_,i)=>({label:i<6?'include':i<388?'exclude':'review'}));
- const r=assessTrainingLabels(rows,400);assert.equal(r.ready,false);assert.equal(r.positive,6);assert.equal(r.deficits.positive,18);assert.equal(r.recommendedPositive,100);
- assert.equal(assessTrainingLabels(Array.from({length:60},(_,i)=>({label:i<30?'include':'exclude'}))).ready,true);
+ const r=assessTrainingLabels(rows,400);assert.equal(r.ready,false);assert.equal(r.positive,6);assert.equal(r.deficits.positive,119);assert.equal(r.recommendedPositive,125);
+ assert.equal(assessTrainingLabels(Array.from({length:60},(_,i)=>({label:i<30?'include':'exclude'}))).ready,false);
+ assert.equal(assessTrainingLabels(Array.from({length:149},(_,i)=>({label:i<125?'include':'exclude'}))).ready,true);
  const html=renderClassifierMetrics({status:'needs_samples',message:'标签已保留',sampling:{targetCandidates:50,allocations:{target_candidate:40,random_source:80},warnings:['<script>']},trainingReadiness:r});
  assert.match(html,/标签已保留/);assert.doesNotMatch(html,/classifier-metric-details|<script>/);
  const legacy=renderClassifierMetrics({status:'failed',positive:6,negative:382,message:'训练未完成：{"error":"按公司与近重复隔离后正负样本不足"}'});assert.match(legacy,/正例 6/);assert.doesNotMatch(legacy,/\{&quot;error/);
@@ -90,7 +91,7 @@ test('preview is read-only/no model call; HTTP validates scope and bounds',async
  const dir=await temporary(),doc=frozen();let paid=0;
  let size=520;
  const s=createInsightSupervised(dir,{directory:path.join(dir,'classifier'),schemas:{resolve:async()=>doc},credentials,readRows:async()=>({rows:Array.from({length:size},(_,i)=>raw(i)),total:size}),fetcher:async()=>paid++});
- const preview=await s.previewSampling(uri,role);assert.equal(preview.sampled,500);assert.equal(preview.readOnly,true);assert.equal(preview.paidRequests,0);assert.equal(preview.canStart,true);assert.equal(paid,0);
+ const preview=await s.previewSampling(uri,role);assert.equal(preview.sampled,500);assert.equal(preview.readOnly,true);assert.equal(preview.paidRequests,0);assert.equal(preview.canStart,false);assert.equal(preview.annotationReadiness.status,'needs_semantic_validation');assert.equal(paid,0);
  for(const sampleCount of [400,600,'500',true]){await assert.rejects(s.previewSampling(uri,role,sampleCount),/固定为500/);await assert.rejects(s.start({inputFile:uri,role,sampleCount}),/固定为500/);}
  size=499;assert.equal((await s.previewSampling(uri,role)).canStart,false);size=520;
  assert.deepEqual(await fs.readdir(dir),[]);

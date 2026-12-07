@@ -3,6 +3,8 @@ import path from 'node:path';
 import os from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {spawn} from 'node:child_process';
+import {imageExtensions,maxImageBytes,recognizeImage} from './assistant_image_ocr.mjs';
+import {extraFormats,inspectOfficeUpload,officeFormats} from './material_preview.mjs';
 const MAX_BYTES=3*1024*1024,MAX_CHARS=40000;
 const script=path.join(path.dirname(fileURLToPath(import.meta.url)),'job_assistant_resume_parser.py');
 export function resumeMessage(text){
@@ -15,7 +17,7 @@ export function resumeMessage(text){
 }
 function normalized(text){
   const value=String(text||'').replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').trim();
-  if(!value)throw new Error('未读取到简历正文；扫描PDF或图片暂不支持OCR，请粘贴文字版');
+  if(!value)throw new Error('未读取到简历正文；扫描PDF请转换为图片使用OCR，或提供文字版PDF');
   if(value.length>MAX_CHARS)throw new Error('简历正文不能超过40000字，请精简后重试');
   if(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(value))throw new Error('文件不是可读取的简历文本，请使用TXT、文字PDF或DOCX');
   return value;
@@ -26,14 +28,27 @@ async function pythonBinary(){
   for(const candidate of candidates){try{await fs.access(candidate);return candidate;}catch{}}
   throw new Error('本机PDF/DOCX解析运行时不可用，请先粘贴简历正文');
 }
-export async function extractResumeAttachment(body,{binary=pythonBinary}={}){
+export async function extractResumeAttachment(body,{binary=pythonBinary,...ocrOptions}={}){
   const filename=String(body?.filename||'');
   if(!filename||filename.length>240)throw new Error('附件文件名无效');
   const extension=path.extname(filename).toLowerCase();
-  if(!['.txt','.md','.pdf','.docx'].includes(extension))throw new Error('支持TXT、Markdown、文字PDF和DOCX；图片和旧版DOC请先转换');
+  const isImage=imageExtensions.includes(extension),isExtra=extraFormats.includes(extension.slice(1)),maxBytes=isImage?maxImageBytes:isExtra?10*1024*1024:MAX_BYTES;
+  if(!isImage&&!isExtra&&!['.txt','.md','.pdf'].includes(extension))throw new Error('支持PDF、Word、Excel、PowerPoint、HTML、LaTeX、文本和图片');
   const encoded=body?.base64;
-  if(typeof encoded!=='string'||encoded.length>Math.ceil(MAX_BYTES/3)*4||!encoded.length||encoded.length%4||!/^[A-Za-z0-9+/]*={0,2}$/.test(encoded))throw new Error('附件无效或超过3MB');
-  const bytes=Buffer.from(encoded,'base64');if(!bytes.length||bytes.length>MAX_BYTES)throw new Error('附件无效或超过3MB');
+  if(typeof encoded!=='string'||encoded.length>Math.ceil(maxBytes/3)*4||!encoded.length||encoded.length%4||!/^[A-Za-z0-9+/]*={0,2}$/.test(encoded))throw new Error(`附件无效或超过${isImage?10:3}MB`);
+  const bytes=Buffer.from(encoded,'base64');if(!bytes.length||bytes.length>maxBytes)throw new Error(`附件无效或超过${isImage?10:3}MB`);
+  if(isImage)return recognizeImage({filename:path.basename(filename),bytes},ocrOptions);
+  if(isExtra){
+    const format=extension.slice(1);let result;
+    if(officeFormats.includes(format))result=await inspectOfficeUpload(bytes,format);
+    else{
+      let text;try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw Error('请将源码保存为 UTF-8 后上传');}
+      if(text.includes('\u0000'))throw Error('文件不是可读源码');
+      if(format==='tex'&&text.length>200000)throw Error('LaTeX 源码不能超过200000字');
+      result={text:(format==='tex'?text:text.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi,'').replace(/<[^>]+>/g,' ')).slice(0,40000)};
+    }
+    return {filename:path.basename(filename),format,characters:result.text.length,...result};
+  }
   if(['.txt','.md'].includes(extension)){
     let text;
     try{text=new TextDecoder(bytes[0]===255&&bytes[1]===254?'utf-16le':bytes[0]===254&&bytes[1]===255?'utf-16be':'utf-8',{fatal:true}).decode(bytes);}

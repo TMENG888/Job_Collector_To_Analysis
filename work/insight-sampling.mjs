@@ -1,7 +1,11 @@
 // Retrieval is a deterministic sampling aid, NEVER a class decision. It is
 // neither sent as a teacher hint nor used by TF-IDF/LR or bulk inference.
+import {trainingSemanticVersion,semanticHash,combineTrainingSimilarity,semanticEvidenceGroup} from './training-semantic-recall.mjs';
+import {validateUieProfile} from './matching_uie.mjs';
 export const INSIGHT_SAMPLING_VERSION='schema-stratified-v1';
 export const CLASSIFIER_SAMPLE_COUNT=500;
+export const MINIMUM_SUSPECTED_POSITIVES=143;
+export const MINIMUM_TRAINING_POSITIVES=125;
 const normalized=value=>String(value??'').normalize('NFKC').toLowerCase().replace(/\s+/g,' ');
 const evenly=(rows,n)=>n>=rows.length?rows.slice():Array.from({length:n},(_,i)=>rows[Math.floor(i*rows.length/n)]);
 
@@ -96,9 +100,36 @@ export function sampleInsightCandidates(source,background,count,{schema,role,key
   return {samples:chosen,scope_candidates:source.length,background_candidates:background.length,sampling:{version:INSIGHT_SAMPLING_VERSION,retrieval,requested:count,targetCandidates:targets.length,relatedCandidates:related.length,randomPopulation:randomKeys?'all-library-reservoir':'source-candidates',allocations,warnings,metricsBasis:'分层富集抽样上的留出标签一致性，不代表全库准确率或目标岗位占比',classificationByKeywords:false}};
 }
 
-export function assessTrainingLabels(samples,requested=samples.length){
+// Only source-bound UIE dual-channel evidence can satisfy the production gate.
+// Historical keyword/title sampling remains available for isolated experiments.
+export function assessAnnotationCandidates(samples,{schema,recall,experiment=false}={}){
+  const seen=new Set(),positiveGroups=new Set();let usable=0,suspectedPositive=0;
+  for(const row of samples){
+    const body=String(row.body||''),key=body.replace(/\s+/g,'').toLowerCase(),length=Array.from(body).length;
+    if(!row.title||length<80||length>9000||seen.has(key))continue;
+    seen.add(key);usable++;
+    const r=row.semanticRetrieval;
+    if(r?.version!==trainingSemanticVersion||r.schemaIdentity!==semanticHash(schema)||r.sourceHash!==semanticHash(body)||!r.policyIdentity||!Number.isFinite(r.threshold)||r.threshold<=0||r.threshold>1||!Number.isFinite(r.score)||r.score<r.threshold||r.score>1)continue;
+    try{
+      if(r.policyIdentity!==recall?.policyIdentity||r.threshold!==recall?.threshold||r.uieIdentity!==recall?.uieIdentity||r.embeddingIdentity!==recall?.embeddingIdentity||Math.abs(combineTrainingSimilarity(r.channels?.skills,r.channels?.tasks)-r.score)>1e-9)continue;
+      const p=validateUieProfile(r.evidence,body),group=semanticEvidenceGroup(p);if(p.skills.length&&p.tasks.length&&!positiveGroups.has(group)){positiveGroups.add(group);suspectedPositive++;}
+    }catch{}
+  }
+  const minimum={usable:experiment?120:CLASSIFIER_SAMPLE_COUNT,suspectedPositive:experiment?0:MINIMUM_SUSPECTED_POSITIVES};
+  const deficits={usable:Math.max(0,minimum.usable-usable),suspectedPositive:Math.max(0,minimum.suspectedPositive-suspectedPositive)};
+  const unavailable=!experiment&&recall?.ready!==true;
+  const evidenceNotice=recall?.coverage?.evidenceUnavailable?` 另有${recall.coverage.evidenceUnavailable}条脱敏后证据不可核验，未计入疑似正例，也未判为负例。`:'';
+  const ready=!unavailable&&!Object.values(deficits).some(Boolean);
+  return {ready,status:unavailable?(recall?.status||'needs_semantic_preparation'):ready?'ready':'needs_samples',usable,suspectedPositive,minimum,deficits,method:trainingSemanticVersion,titleUsed:false,
+    basis:'DeepSeek生成目标技能职责，TextCNN提取JD原文，经双路向量综合分及已验证阈值筛选，正文与相同检索字段去重；不使用标题，不等于已标注正例',
+    message:unavailable?(recall?.message||'尚未完成UIE技能职责召回与综合阈值验证，未启动标注'):
+      ready?`标注准入通过：固定样本${usable}条，其中疑似正例${suspectedPositive}条；标注后仍须检查真实类别数量`+evidenceNotice:
+      `暂不标注：可用去重样本${usable}条（至少${minimum.usable}条，还缺${deficits.usable}条），疑似正例${suspectedPositive}条（至少${minimum.suspectedPositive}条，还缺${deficits.suspectedPositive}条）。请核对检索词或补充目标岗位；未继续调用Qwen标注。`+evidenceNotice};
+}
+
+export function assessTrainingLabels(samples,requested=samples.length,{experiment=false}={}){
   const positive=samples.filter(r=>r.label==='include').length,negative=samples.filter(r=>r.label==='exclude').length,review=samples.length-positive-negative;
-  const minimum={positive:24,negative:24,total:60};
+  const minimum={positive:experiment?24:MINIMUM_TRAINING_POSITIVES,negative:24,total:experiment?60:MINIMUM_TRAINING_POSITIVES+24};
   const deficits={positive:Math.max(0,minimum.positive-positive),negative:Math.max(0,minimum.negative-negative),total:Math.max(0,minimum.total-positive-negative)};
-  return {ready:!Object.values(deficits).some(Boolean),positive,negative,review,minimum,deficits,recommendedPositive:Math.ceil(requested*.25),basis:'先检查有效类别数量，再按公司及近重复隔离检查训练/验证/测试；不调整测试集凑指标'};
+  return {ready:!Object.values(deficits).some(Boolean),positive,negative,review,minimum,deficits,recommendedPositive:Math.max(minimum.positive,Math.ceil(requested*.25)),basis:'先检查有效类别数量，再按公司及近重复隔离检查训练/验证/测试；不调整测试集凑指标'};
 }

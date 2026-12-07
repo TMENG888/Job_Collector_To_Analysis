@@ -1,6 +1,7 @@
 import {normalizeJobonline} from './direct_jobonline_adapter.mjs';
 import {normalizeJobonlineDetail,jobonlineDetailSettled,mergeJobonlineRows,hasJobonlineDetail} from './jobonline_details.mjs';
 import {collectionExitCode} from './collection_policy.mjs';
+import {channelRequest} from './collection_channel_pause.mjs';
 
 export async function collectJobonlineLoggedWindow({keyword,city,saved={},retained=[],maxRows=Infinity,collectWindow,collectDetail,detailCache=new Map(),onCheckpoint=async()=>{},onRows=async()=>{},checkResources=async()=>{},onFlow=()=>{},now=()=>new Date().toISOString()}){
   const known=new Map();
@@ -18,7 +19,7 @@ export async function collectJobonlineLoggedWindow({keyword,city,saved={},retain
   try{
     if(listComplete&&dirty.size)await persist();
     if(!listComplete){
-      const result=await collectWindow(keyword,city);clipped=false;
+      const result=await channelRequest(()=>collectWindow(keyword,city));clipped=false;
       searchCount=result.searchCount;moreCount=result.moreCount;returnedCount=result.returnedCount;currentUnique=result.list.length;
       for(const raw of result.list){
         const row=normalizeJobonline(raw,keyword,city.name);
@@ -38,7 +39,7 @@ export async function collectJobonlineLoggedWindow({keyword,city,saved={},retain
         const cached=detailCache.get(id);
         if(cached&&jobonlineDetailSettled(cached))next={...mergeJobonlineRows(row,cached),query_keyword:row.query_keyword,query_city:row.query_city};
         else{
-          try{next=normalizeJobonlineDetail(row,await collectDetail(row),{now});}
+          try{next=normalizeJobonlineDetail(row,await channelRequest(()=>collectDetail(row)),{now});}
           catch(error){
             if(error.stopChannel||['TASK_OUTPUT_OWNERSHIP','RESOURCE_PRESSURE'].includes(error.code)||collectionExitCode(error)===42)throw error;
             const unavailable=error.code==='job_unavailable';

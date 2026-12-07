@@ -1,5 +1,5 @@
-// One deterministic interpretation of the current human message is shared by
-// routing, the model planner and authorization. Model arguments never grant it.
+// Legacy offline/internal-call compatibility. Interactive model-backed collection
+// uses a validated semantic intent passed by the server, never this lexical parser.
 const collect='采集|爬取|抓取|爬一下|爬一爬|爬下|爬点|爬些|抓一下|抓下|抓点';
 const actionPatterns={create:/创建|新建|建立/,resume:/续爬|续采|继续|接着|恢复|启动|开始|运行/,pause:/暂停|停止|停掉|停下/,export:/导出|下载/};
 const actionNames={create:'仅创建',create_start:'创建并启动',resume:'启动或续采',pause:'暂停',export:'导出'};
@@ -18,6 +18,7 @@ function occurrences(text,pattern){return [...text.matchAll(new RegExp(pattern.s
 export function collectionRoleKey(value){return String(value||'').normalize('NFKC').toLowerCase().replace(/(?:工程师|岗位|专员|岗)$/,'').trim();}
 export function collectionEditRequest(message){
   const text=String(message||'').trim();
+  if(!/```|^\s*>|^(?:日志|原文|示例|文档|附件内容|简历)\s*[:：]/m.test(text)&&!question.test(text)&&!/[吗么？?]\s*$/.test(text)&&!/(?:不要|别|不必|不用)修改/.test(text)&&/^(?:(?:「[^」]+」|“[^”]+”|[^，。]{2,16}工程师)\s*)?(?:(?:采集)?范围限定为|限定|只需要|只要|仅需|只采)[\u4e00-\u9fff]{2,12}(?:的|就行|即可)?$/.test(text))return true;
   if(!text||/```|^\s*>|(?:日志|原文|示例|文档|网页|工具返回|上轮回答|模型回答|助手回复).{0,8}(?:[:：]|写着|显示|说|如下|内容为)|^(?:简历|岗位职责|任职要求|附件内容)\s*[:：]/m.test(text)||question.test(text)||/[吗么？?]\s*$/.test(text)||/不要|别|禁止|不许|不需要|不用|不必|不想/.test(text))return false;
   return /(?:(?:全(?:部)?|所有)(?:平台|渠道|城市)|全国|(?:增加|添加|扩展|拓展|补充|生成|更新|修改|调整|改成|改为|只要|仅用|只用|仅采|只采|去掉|移除|减少|再加|加上).{0,30}(?:关键词|检索词|搜索词|相关词|城市|平台|渠道|节奏|北京|上海|广州|深圳|销售|条)|(?:相关|类似|同类).{0,12}(?:关键词|检索词|搜索词)|(?:关键词|检索词|城市|平台|渠道|节奏)(?:改为|改成|换成|[:：])|(?:不设|取消).{0,6}(?:目标|上限|条数)|不限条数)/.test(text);
 }
@@ -52,6 +53,9 @@ export function parseCollectionIntent(message){
   const domain=nativeDomain||collectionEditRequest(text);
   if(!domain)return base;
   const result={...base,domain:true,...(!nativeDomain?{context_required:true}:{}),subject:subjectOf(raw),reason_code:'read_only',kind:'read',read_tool:/日志|异常|为什么|为何|不增长|没有新增/.test(text)?'collection_task_logs':/列表|有哪些|所有|全部|多少|当前.*任务/.test(text)?'collection_tasks':'collection_task_status'};
+  // Asking whether a named task can resume is a status enquiry, not a new-task
+  // request or permission to start collecting.
+  if(/任务/.test(text)&&/(?:还能|能否|能不能|可以|可否|是否).{0,12}(?:续爬|续采|继续采集|继续爬|恢复采集)/.test(text)&&!/(?:不要|别|禁止|不许|不用|不需要)/.test(text))return {...result,reason_code:'resume_availability',read_tool:'collection_task_status'};
   if(/不是不|并非不|并不是不/.test(text))return {...result,kind:'ambiguous',reason_code:'unclear_negation',question:'这轮的否定表达有歧义。请直接说明要执行还是不执行哪项采集操作；尚未执行。'};
   const positive=new Set(),negative=new Set();let inquiry=false,collectPositive=false,readRequested=false;
   for(const clause of text.split(/[，,。；;！!\n]/).map(v=>v.trim()).filter(Boolean)){

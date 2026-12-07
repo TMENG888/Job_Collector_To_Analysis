@@ -225,7 +225,7 @@ export async function collectNowcoderInterviews({taskId,outputDir,settings,reque
       return persist(complete?'completed':'budget_paused');
     }catch(error){
       stopped=true;reason=error.message;
-      const budget=['request_budget','cancelled'].includes(error.code);
+      const budget=['request_budget','cancelled','TASK_PAUSED'].includes(error.code);
       const errorCode=channelErrorDiagnostic([error]).code;
       if(!budget)state.blocked={code:errorCode,message:error.message,at:new Date().toISOString(),recoverable:isTransientFailureCode(errorCode)};
       const result=await persist(budget?'budget_paused':'blocked',{errorCode});

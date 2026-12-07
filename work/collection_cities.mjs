@@ -16,3 +16,10 @@ export const jobonlineCities={
   '佛山':'440600','无锡':'320200','福州':'350100','厦门':'350200','济南':'370100','大连':'210200',
   '沈阳':'210100','昆明':'530100','哈尔滨':'230100','南昌':'360100','贵阳':'520100','石家庄':'130100',
 };
+
+export function jobonlineCityConfig(settings,cityNames){
+  const requested=[...new Set(cityNames)],supported=requested.filter(name=>Object.hasOwn(jobonlineCities,name)),skipped=requested.filter(name=>!Object.hasOwn(jobonlineCities,name));
+  return {...settings,enabled:supported.length>0,cityScopeDisabled:supported.length===0,
+    cities:supported.map(name=>({name,code:jobonlineCities[name]})),
+    cityCoverage:{requested,supported,skipped,reason:skipped.length?'当前就业在线适配器缺少城市代码映射，不代表平台不支持这些城市':null}};
+}

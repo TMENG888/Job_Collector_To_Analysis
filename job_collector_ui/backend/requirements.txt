@@ -2,3 +2,9 @@ fastapi==0.115.14
 uvicorn==0.34.3
 httpx==0.28.1
 pydantic==2.14.3
+langgraph==0.6.11
+langchain-core==1.8.4
+langgraph-checkpoint==3.0.1
+langgraph-prebuilt==0.6.5
+langgraph-sdk==0.2.15
+langsmith==0.16.0

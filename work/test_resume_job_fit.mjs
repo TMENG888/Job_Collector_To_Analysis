@@ -56,7 +56,7 @@ assert.deepEqual(new Set(compared.result.sources.map(s=>s.key)),new Set(['row:5'
 let repairStep=0;
 const repairAgent=createChatAgent({getModel:async()=>({JOB_ASSISTANT_PROVIDER:'deepseek',JOB_ASSISTANT_MODEL:'test',JOB_ASSISTANT_API_KEY:'fake-secret-key'}),fetcher:async(_url,opts)=>{
   repairStep++;
-  if(repairStep===1)return {ok:true,json:async()=>({choices:[{message:{tool_calls:[{id:'match',type:'function',function:{name:'match_resume',arguments:'{}'}},{id:'catalog',type:'function',function:{name:'knowledge_catalog',arguments:'{}'}}]}}]})};
+  if(repairStep===1)return {ok:true,json:async()=>({choices:[{message:{tool_calls:[{id:'match',type:'function',function:{name:'match_resume',arguments:'{}'}}]}}]})};
   if(repairStep===2)return {ok:true,json:async()=>({choices:[{message:{content:'没有引用格式的建议'}}]})};
   assert.match(opts.body,/本机引用校验未通过/);
   return {ok:true,json:async()=>({choices:[{message:{content:'已核对实习岗位[J2]。'}}]})};
@@ -68,7 +68,7 @@ let shortStep=0;
 const shortAgent=createChatAgent({getModel:async()=>({JOB_ASSISTANT_PROVIDER:'deepseek',JOB_ASSISTANT_MODEL:'test',JOB_ASSISTANT_API_KEY:'fake-secret-key'}),fetcher:async()=>++shortStep===1?{ok:true,json:async()=>({choices:[{message:{tool_calls:[{id:'short',type:'function',function:{name:'match_resume',arguments:'{}'}}]}}]})}:{ok:true,json:async()=>({choices:[{message:{content:'核对此岗位[K111111...]。'}}]})}});
 const shortened=await shortAgent.run(knowledgeIndex,{message:'匹配简历',resume});assert.equal(shortened.execution,'model');assert.match(shortened.answer,/\[K111111111111111111111111\]/);assert.equal(shortened.model_run.requests[1].normalized_citations,1);shortAgent.close();
 let failStep=0;
-const failedAgent=createChatAgent({getModel:async()=>({JOB_ASSISTANT_PROVIDER:'deepseek',JOB_ASSISTANT_MODEL:'test',JOB_ASSISTANT_API_KEY:'fake-secret-key'}),fetcher:async()=>++failStep===1?{ok:true,json:async()=>({choices:[{message:{tool_calls:[{id:'match',type:'function',function:{name:'match_resume',arguments:'{}'}},{id:'catalog',type:'function',function:{name:'knowledge_catalog',arguments:'{}'}}]}}]})}:{ok:false,status:401}});
+const failedAgent=createChatAgent({getModel:async()=>({JOB_ASSISTANT_PROVIDER:'deepseek',JOB_ASSISTANT_MODEL:'test',JOB_ASSISTANT_API_KEY:'fake-secret-key'}),fetcher:async()=>++failStep===1?{ok:true,json:async()=>({choices:[{message:{tool_calls:[{id:'match',type:'function',function:{name:'match_resume',arguments:'{}'}}]}}]})}:{ok:false,status:401}});
 const failed=await failedAgent.run(index,{message:'匹配我的简历',resume});assert.equal(failed.execution,'local-fallback');assert.match(failed.answer,/Agent开发实习生/);assert.match(failed.answer,/180元\/天/);failedAgent.close();
 // Persistent repositories reload public state each turn. Matching focus must
 // survive that reload without persisting resume text.

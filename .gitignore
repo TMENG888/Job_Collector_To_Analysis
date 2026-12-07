@@ -3,6 +3,7 @@
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/AGENTS.md
 !/THIRD_PARTY_NOTICES.md
 !/package.json
 !/package-lock.json

@@ -59,7 +59,8 @@ async function job51(name,start=1){
  let currentPage=1;const pages=[],methods=[],page=new EventEmitter();let url='about:blank';
  const emit=p=>{currentPage=p;pages.push(p);queueMicrotask(()=>page.emit('response',{url:()=>`https://we.51job.com/api/job/search-pc?pageNum=${p}`,status:()=>200,text:async()=>JSON.stringify({status:'1',resultbody:{job:{totalCount:20,items:Array.from({length:20},(_,i)=>({jobId:String((p-1)*20+i),jobName:'fixture'}))}}})}));};
  page.url=()=>url;page.goto=async value=>{url=value};page.close=async()=>{};page.screenshot=async()=>{};
- page.locator=selector=>selector==='.btn-next'?{count:async()=>1,isEnabled:async()=>currentPage<(start===1?2:start),click:async()=>{methods.push('next');emit(currentPage+1)}}:{filter(){return this},allInnerTexts:async()=>[],innerText:async()=>''};
+ page.mouse={move:async()=>{}};page.keyboard={press:async()=>{}};
+ page.locator=selector=>selector==='.btn-next'?{count:async()=>1,isEnabled:async()=>currentPage<(start===1?2:start),evaluate:async()=>{},click:async options=>{if(options?.trial)return;methods.push('next');emit(currentPage+1)}}:{filter(){return this},allInnerTexts:async()=>[],innerText:async()=>''};
  page.evaluate=async(_fn,args)=>{if(args.operation==='session_client_ready')return true;methods.push('client');emit(args.pageNo);return {ok:true};};
  const file=path.join(dir,name+'.json');if(start>1)await fs.writeFile(file,JSON.stringify({records:[],total:100,completed:false,nextPageNo:start,lastCompletedPage:start-1}));
  await collect51Records(keyword,city,{checkpointPath:file,contextFactory:async()=>({newPage:async()=>page,close:async()=>{}}),wait:async()=>{}});

@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import {createHash,randomUUID} from 'node:crypto';
+import {withTaskDatabaseQueue,retryDatabaseLock} from './task_database_queue.mjs';
 
 export const defaultTaskBackupRoot=()=>path.resolve(process.env.JOB_TASK_BACKUP_ROOT||path.join(os.homedir(),'.job-collector','task-backups'));
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -64,6 +65,13 @@ export async function mirrorTaskWrite(context,bytes){
 
 export async function backupTaskDatabase(task,{root=defaultTaskBackupRoot()}={}){
   const file=path.join(task.outputDir,'统一采集数据.sqlite');if(!await fs.stat(file).catch(()=>null))return;
+  return withTaskDatabaseQueue(task,()=>retryDatabaseLock(()=>backupTaskDatabaseOnce(task,{root}),{
+    onRetry:({attempt,delayMs})=>console.warn(`[数据库锁重试] ${task.id}：备份第${attempt}次重试，等待${delayMs}毫秒`),
+  }));
+}
+
+async function backupTaskDatabaseOnce(task,{root}){
+  const file=path.join(task.outputDir,'统一采集数据.sqlite');
   const {DatabaseSync,backup}=await import('node:sqlite');
   const directory=backupDirectory(task,root),temporary=path.join(directory,`sqlite-${randomUUID()}.tmp`);
   await noLinks(root,directory);await noLinks(task.outputDir,file);
@@ -72,6 +80,7 @@ export async function backupTaskDatabase(task,{root=defaultTaskBackupRoot()}={})
   const release=await acquireLock(path.join(directory,'sqlite-snapshot.lock'));let db;
   try{
     db=new DatabaseSync(file,{readOnly:true});
+    db.exec('PRAGMA busy_timeout=1000');
     if(db.prepare('SELECT task_id FROM metadata').get()?.task_id!==task.id)throw fail('数据库归属不符，拒绝备份');
     if(typeof backup!=='function')throw fail('SQLite 安全备份需要支持 node:sqlite backup 的 Node.js 版本');
     await backup(db,temporary);await putVersion(directory,'统一采集数据.sqlite',await fs.readFile(temporary));

@@ -1,7 +1,12 @@
 // Applies only to this desktop WebContentsView, not to the standalone Web app.
-// No contextBridge, Node access or generic IPC is exposed to page scripts.
-const {ipcRenderer} = require('electron');
+// Only a narrow, host-validated source-browser bridge is exposed, never Node or generic IPC.
+const {ipcRenderer,contextBridge} = require('electron');
 if (process.isMainFrame && location.protocol === 'http:' && location.hostname === '127.0.0.1') {
+  const sourceCommands=new Set(['open','bounds','hide','back','forward','reload','state']);
+  contextBridge.exposeInMainWorld('jobSourceBrowser',Object.freeze({
+    command:async(name,value={})=>{if(!sourceCommands.has(name))throw Error('不支持的网页操作');const r=await ipcRenderer.invoke('job-desktop:source-browser',name,value);if(!r.ok)throw Error(r.error);return r.value;},
+    onState:callback=>{const listener=(_event,state)=>callback(state);ipcRenderer.on('job-desktop:source-browser:state',listener);return()=>ipcRenderer.removeListener('job-desktop:source-browser:state',listener);}
+  }));
   const views = new Set(['tasks','quality','insights','matching','assistant']);
   let attached = false, lastView = null;
   const attach = () => {

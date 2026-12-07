@@ -6,6 +6,7 @@ import {withAccountLock} from './collection_concurrency.mjs';
 import {writeJsonAtomic} from './collector_storage.mjs';
 import {collectionTransportPolicy as policy} from './channel_acquisition.mjs';
 import {parseMohrssDataPage} from './public_api_adapters.mjs';
+import {assertTaskNotPaused} from './collection_channel_pause.mjs';
 
 const endpoints=new Map([
   ['https://gw-c.nowcoder.com',new Set(['/api/sparta/pc/search'])],
@@ -116,6 +117,7 @@ export function createPoliteHttpClient({stateDir,minimumIntervalMs=policy.minimu
           state={...state,origin:url.origin,lastStartedAt:now()};await writeJsonAtomic(file,state);
         },
         fetchImpl:async(target,init)=>{
+          assertTaskNotPaused();
           let response;
           try{response=await fetchImpl(target,init);}catch(error){
             // Explicit website-session transports share this reservation too.

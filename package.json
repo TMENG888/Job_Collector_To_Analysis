@@ -8,6 +8,8 @@
     "check:git": "node scripts/check-git-safety.mjs"
   },
   "dependencies": {
+    "langsmith": "0.14.0",
+    "pdfjs-dist": "5.4.624",
     "playwright-core": "1.62.1",
     "sm-crypto": "0.3.13"
   }

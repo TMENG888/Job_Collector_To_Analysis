@@ -28,15 +28,16 @@ export async function taskJobStatistics(outputDir,taskId){
       json_extract(data,'$.job_name') AS job_name,json_extract(data,'$.company_name') AS company_name,
       json_extract(data,'$.city') AS city,json_extract(data,'$.job_url') AS job_url,
       json_extract(data,'$.job_description') AS job_description FROM jobs`).all();
-    const buckets=new Map();let complete=0;
+    const buckets=new Map();let complete=0,pendingDetails=0;
     for(const row of rows){
       const channel=channelKey(row.platform)||row.platform||'unknown';
-      const bucket=buckets.get(channel)||{key:channel,rows:0,completeRows:0,incompleteRows:0};
+      const bucket=buckets.get(channel)||{key:channel,rows:0,completeRows:0,incompleteRows:0,pendingDetails:0};
       bucket.rows++;
       if(validJobRecord(row)){complete++;bucket.completeRows++;}else bucket.incompleteRows++;
+      if(!String(row.job_description||'').trim()){pendingDetails++;bucket.pendingDetails++;}
       buckets.set(channel,bucket);
     }
-    value={scope:'jobs',source:'sqlite',rows:rows.length,completeRows:complete,incompleteRows:rows.length-complete,
+    value={scope:'jobs',source:'sqlite',rows:rows.length,completeRows:complete,incompleteRows:rows.length-complete,pendingDetails,
       channels:[...buckets.values()],updatedAt:new Date().toISOString(),definition:'按平台岗位ID去重；资料完整仅表示字段达标，不代表岗位相关或匹配'};
   }finally{db.close();}
   if(await revision(file)===stamp){

@@ -1,3 +1,4 @@
+import {normalizeEmployment,employmentGroups,experienceGroup} from '../job_collector_ui/public/job-dimensions.js';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import os from 'node:os';
@@ -161,15 +162,7 @@ const skillDictionary = [
   'HTTP', 'HTTPS', 'TCP/IP', 'XPath', '正则表达式', '数据清洗', '数据采集', '分布式爬虫', '反爬虫',
 ];
 
-function canonicalEmploymentType(job) {
-  const raw = valueText(job.employment_type);
-  const context = `${raw}\n${job.job_name}\n${job.job_description}`;
-  if (/兼职|临时|众包|灵活用工|接单/.test(context)) return '兼职/临时';
-  if (/实习/.test(context) || job.source_platform === '实习僧') return '实习';
-  if (/校园|校招|应届招聘/.test(context)) return '校园招聘';
-  if (/全职|社会招聘|社招/.test(context)) return '全职';
-  return '未明确';
-}
+function canonicalEmploymentType(job) {return normalizeEmployment(job).employment_tags.join('＋');}
 
 function sentenceQuote(value, pattern, maxLength = 120) {
   const normalized = valueText(value).replace(/\s+/g, ' ');
@@ -288,7 +281,7 @@ function ruleLabel(job) {
     label_status: labelStatus,
     seniority,
     source_employment_type: job.employment_type,
-    employment_type: normalizedEmployment,
+    employment_type: normalizedEmployment,...normalizeEmployment(job),experience_group:experienceGroup(job.experience),
     skills,
     tasks,
     risk_signals: riskSignals,
@@ -377,7 +370,7 @@ function buildBasePrompt(batch) {
       : '标题明确指向目标岗位族且职责相符时应判为目标；不要仅凭通用技术名判定相关。';
     return `你是招聘岗位结构化标注员。目标岗位族：${targetFamily}。${familyGuidance}仅依据输入文本标注，不得补充原文没有的信息。返回严格 JSON 数组，不要 Markdown 或解释。每条包含 job_id、standard_job（根据岗位名称归一的具体岗位，非目标写其他）、job_family（目标岗位族或其他）、relevance_grade（高/中/低/非目标）、label_status（已确认/待AI复核/非目标岗位）、seniority、employment_type、skills（数组）、tasks（数组）、risk_signals（数组）、evidence_json（数组，每项含 label_type、label、source_field、quote）、confidence（0到1）。evidence_json.label_type 只能是 standard_job、skill、task，不要用“岗位类型”“技能”“职责”等中文值；source_field 只能是 job_name、skills_text、job_description；quote 必须是对应原文中的连续原样片段，不加省略号。岗位族相关性必须由标题或职责中的明确证据支持；只有弱关键词而无目标岗位职责时标为非目标。技能只提取 skills_text 或 job_description 明确出现的名称；职责必须有 job_description 原文支持。每个技能和职责都提供对应原文 quote，不要猜测隐含能力。风险仅标记原文明示内容，安全验证或账号信息不属于岗位技能。\n输入：${JSON.stringify(salaryBlindBatch)}`;
   }
-  return `你是招聘岗位结构化标注员。仅依据输入文本标注，不得补充原文没有的信息。返回严格JSON数组，不要Markdown代码块和解释。\n字段：job_id、standard_job、job_family、relevance_grade（高/中/低/非目标）、label_status（已确认/待AI复核/非目标岗位）、seniority、employment_type（全职/实习/兼职\/临时/校园招聘/未明确）、skills（字符串数组）、tasks（字符串数组）、risk_signals（字符串数组）、evidence（原文引用摘要）、evidence_json（数组，每项含label_type、label、source_field、quote）、confidence（0到1）。\n标准岗位只使用“爬虫工程师、数据采集工程师、数据开发工程师、其他”。弱关键词匹配且缺少明确爬虫、网页抓取、信息抽取或采集开发证据时，必须标记standard_job=其他、relevance_grade=非目标、label_status=非目标岗位，不得用数据开发工程师兜底。seniority保留原文明示的经验等级。skills必须同时扫描skills_text和job_description，只提取原文明确出现的技能。任务标签必须有岗位描述原文支持；“数据接口与服务开发”须同时出现接口/API/服务化和开发/设计/研发语义；“采集系统运维”须明确指向爬虫或采集系统。evidence_json必须为每个岗位类型、技能和任务提供source_field与原文quote。风险仅标记原文明示的兼职众包、培训招生、疑似非招聘；仅当job_description去除空白后少于80个字符时才标记“描述过短”。\n输入：${JSON.stringify(salaryBlindBatch)}`;
+  return `你是招聘岗位结构化标注员。仅依据输入文本标注，不得补充原文没有的信息。返回严格JSON数组，不要Markdown代码块和解释。\n字段：job_id、standard_job、job_family、relevance_grade（高/中/低/非目标）、label_status（已确认/待AI复核/非目标岗位）、seniority、employment_type（全职/实习/兼职\/临时/应届/未明确，多标签用＋连接）、skills（字符串数组）、tasks（字符串数组）、risk_signals（字符串数组）、evidence（原文引用摘要）、evidence_json（数组，每项含label_type、label、source_field、quote）、confidence（0到1）。\n标准岗位只使用“爬虫工程师、数据采集工程师、数据开发工程师、其他”。弱关键词匹配且缺少明确爬虫、网页抓取、信息抽取或采集开发证据时，必须标记standard_job=其他、relevance_grade=非目标、label_status=非目标岗位，不得用数据开发工程师兜底。seniority保留原文明示的经验等级。skills必须同时扫描skills_text和job_description，只提取原文明确出现的技能。任务标签必须有岗位描述原文支持；“数据接口与服务开发”须同时出现接口/API/服务化和开发/设计/研发语义；“采集系统运维”须明确指向爬虫或采集系统。evidence_json必须为每个岗位类型、技能和任务提供source_field与原文quote。风险仅标记原文明示的兼职众包、培训招生、疑似非招聘；仅当job_description去除空白后少于80个字符时才标记“描述过短”。\n输入：${JSON.stringify(salaryBlindBatch)}`;
 }
 
 function parseModelJson(text) {
@@ -600,7 +593,7 @@ function normalizeLabel(job, label) {
     || (normalized.relevance_grade === '非目标' ? '非目标岗位' : normalized.relevance_grade === '高' ? '已确认' : '待AI复核');
   normalized.seniority = valueText(normalized.seniority) || '未明确';
   normalized.source_employment_type = job.employment_type;
-  normalized.employment_type = canonicalEmploymentType(job);
+  normalized.employment_type = canonicalEmploymentType(job);Object.assign(normalized,normalizeEmployment(job),{experience_group:experienceGroup(job.experience)});
   normalized.evidence = valueText(normalized.evidence);
   if (!Array.isArray(normalized.evidence_json)) normalized.evidence_json = targetFamily === '爬虫/数据采集' ? baseline.evidence_json : [];
   const evidenceTypes = { '岗位类型': 'standard_job', '岗位': 'standard_job', '技能': 'skill', '职责': 'task', '任务': 'task' };
@@ -687,7 +680,7 @@ async function writeOutputs(logReport) {
 const results = jobs.map((job) => completed.get(job.job_id)).filter(Boolean);
 const csvColumns = [
   'row_no', 'job_id', 'job_name', 'source_platform', 'standard_job', 'job_family', 'relevance_grade', 'relevance_reason', 'label_status',
-  'seniority', 'source_employment_type', 'employment_type', 'skills', 'tasks', 'risk_signals', 'evidence', 'evidence_json',
+  'seniority', 'source_employment_type', 'employment_type', 'employment_tags', 'employment_evidence', 'experience_group', 'skills', 'tasks', 'risk_signals', 'evidence', 'evidence_json',
   'evidence_coverage', 'confidence', 'label_platform', 'label_version', 'labeled_at',
 ];
 const csv = [csvColumns.map(csvCell).join(','), ...results.map((row) => csvColumns.map((key) => csvCell(row[key])).join(','))].join('\r\n');
@@ -696,7 +689,7 @@ const elapsedSeconds = Number(((Date.now() - runStartedAt) / 1000).toFixed(2));
 const processedThisRun = Math.max(0, results.length - initialCompletedCount);
 const countBy = (key) => Object.fromEntries([...new Set(results.map((row) => valueText(row[key]) || '未明确'))].sort((a, b) => a.localeCompare(b, 'zh-CN')).map((value) => [value, results.filter((row) => (valueText(row[key]) || '未明确') === value).length]));
 const allowedEmploymentTypes = new Set(['全职', '实习', '兼职/临时', '校园招聘', '未明确']);
-const invalidEmploymentRows = results.filter((row) => !allowedEmploymentTypes.has(valueText(row.employment_type))).length;
+const invalidEmploymentRows = results.filter((row) => !String(row.employment_type).split('＋').every(t=>employmentGroups.includes(t))).length;
 const confirmedWithoutEvidence = results.filter((row) => row.label_status === '已确认' && !row.evidence).length;
 const forcedLabelsWithoutSignals = results.filter((row) => row.standard_job !== '其他' && !row.skills?.length && !row.tasks?.length && !row.evidence).length;
 const report = {
@@ -725,7 +718,7 @@ const report = {
   relevance_grade_counts: countBy('relevance_grade'),
   label_status_counts: countBy('label_status'),
   standard_job_counts: countBy('standard_job'),
-  employment_type_counts: countBy('employment_type'),
+  employment_type_counts: Object.fromEntries(employmentGroups.map(tag=>[tag,results.filter(row=>row.employment_tags?.includes(tag)).length])),
   invalid_employment_type_rows: invalidEmploymentRows,
   confirmed_without_evidence_rows: confirmedWithoutEvidence,
   forced_labels_without_signals: forcedLabelsWithoutSignals,

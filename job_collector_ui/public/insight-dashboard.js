@@ -1,3 +1,4 @@
+import {buildFieldKeywordCloud} from './insight-field-keywords.js';
 import {summarizeCohort,cohortConditionValue,cohortSalaryStatistics} from './insight-cohorts.js';
 import {renderProfileCloud,renderDonut,renderSalaryExperienceLine} from './insight-profile-charts.js?v=20261113-cloud-top50';
 import {insightConditionValue,filterInsightCohort as filterCohort,insightFilterOptions as cohortFilterOptions,companyRecruitingRanking} from './insight-groups.js?v=20261111-province-ranking';
@@ -10,6 +11,7 @@ const sections=[['insightOverviewSection','市场概览'],['insightSalarySection
 const heading=(id,number,title,extra='')=>`<header class="insight-section-heading"><div><span class="insight-section-number" aria-hidden="true">${number}</span><h3 id="${id}">${title}</h3></div>${extra}</header>`;
 const expand=(target,title)=>`<button type="button" class="insight-chart-expand" data-insight-expand="${target}" data-chart-title="${title}" aria-label="展开${title}" title="展开查看"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3H3v4m10-4h4v4M3 13v4h4m10-4v4h-4"/></svg></button>`;
 const cloudPanels=[['cohortSkills','技能与技术栈词云'],['cohortTasks','工作内容词云']];
+const cloudWorkers=new WeakMap();
 const cloudMarkup=()=>cloudPanels.map(([id,title])=>`<article class="profile-cloud-panel"><header class="insight-chart-heading"><h4>${title}</h4>${expand(id,title)}</header><div id="${id}"></div></article>`).join('');
 const mapMarkup=()=>`<article class="card insight-panel map-panel"><header class="insight-chart-heading"><h4>省份岗位分布</h4></header><div id="provinceMap" class="city-map" aria-label="中国省份岗位样本分布图"></div></article>`;
 
@@ -67,7 +69,7 @@ export function renderInsightWorkspace(root,report,{drawProvinceMap=()=>{}}={}){
   const legacy=!Array.isArray(report.cohort_observations)||(!rows.length&&Number(report.sample_rows)>0);
   root.className='insight-workspace';
   root.innerHTML=`<div class="insight-control-deck" id="insightAnalysisControls">
-    ${legacy?'':`<details class="insight-filter-panel" open><summary><span>分析范围</span><span id="insightFilterCount" class="insight-filter-count">全部条件</span></summary><div class="cohort-filters">${filters.map(([field,label,id])=>`<label>${label}<select id="${id}" data-cohort-filter="${field}"><option value="">不限</option></select></label>`).join('')}<button type="button" class="ghost" id="resetCohort">重置筛选</button></div></details>`}
+    ${legacy?'':`<details class="insight-filter-panel" open><summary><span>分析范围</span><span id="insightFilterCount" class="insight-filter-count">全部条件</span></summary><div class="cohort-filters">${filters.map(([field,label,id])=>field==='employment_type'?`<fieldset class="employment-filter"><legend>${label}</legend><div id="${id}" data-cohort-filter="${field}"></div></fieldset>`:`<label>${label}<select id="${id}" data-cohort-filter="${field}"><option value="">不限</option></select></label>`).join('')}<button type="button" class="ghost" id="resetCohort">重置筛选</button></div></details>`}
     <nav class="insight-section-nav" aria-label="洞察章节">${sections.map(([id,title],i)=>`<button type="button" data-insight-section="${id}" ${i===0?'aria-current="location"':''}>${title}</button>`).join('')}</nav>
   </div>
   <section class="insight-section" id="insightOverviewSection" aria-labelledby="insightOverviewHeading">
@@ -94,25 +96,36 @@ export function renderInsightWorkspace(root,report,{drawProvinceMap=()=>{}}={}){
   if(typeof matchMedia==='function'&&matchMedia('(max-width: 700px)').matches){const panel=$('.insight-filter-panel');if(panel)panel.open=false;}
   function update(){
     if(dialog.open)dialog.close();
-    const profile=Object.fromEntries(filters.map(([field,,id])=>[field,$('#'+id).value]));
+    const profile=Object.fromEntries(filters.map(([field,,id])=>[field,field==='employment_type'?[...$('#'+id).querySelectorAll('input:checked')].map(input=>input.value):$('#'+id).value]));
     for(const [field,,id]of filters){
       const available=cohortFilterOptions(rows,profile,field),select=$('#'+id),current=profile[field];
+      if(field==='employment_type'){for(const value of current)if(!available.some(item=>item.value===value))available.push({value,count:0});select.innerHTML=available.map(item=>`<label><input type="checkbox" value="${escape(item.value)}" ${current.includes(item.value)?'checked':''}>${escape(item.value)} · ${number(item.count)}</label>`).join('');continue;}
       select.innerHTML='<option value="">不限</option>'+available.map(item=>`<option value="${escape(item.value)}">${escape(item.value==='不限'?'要求不限':item.value)} · ${number(item.count)}</option>`).join('')+(current&&!available.some(item=>item.value===current)?`<option value="${escape(current)}">${escape(current)} · 0</option>`:'');
       select.value=current;
     }
     const selected=filterCohort(rows,profile),summary=summarizeCohort(selected),salary=cohortSalaryStatistics(selected),cities=provinceCohortStatistics(selected);
-    const active=filters.filter(([field])=>profile[field]),scopes=active.map(([field,label])=>`${label}：${profile[field]}`);
+    const active=filters.filter(([field])=>Array.isArray(profile[field])?profile[field].length:profile[field]),scopes=active.map(([field,label])=>`${label}：${profile[field]}`);
     $('#insightFilterCount').textContent=active.length?`${active.length} 项筛选`:'全部条件';
     $('#insightOverviewKpis').innerHTML=kpis({count:selected.length,salary,topCity:cities.find(item=>!['未明确','多省份','海外','全国/地点不限'].includes(item.name)),total:rows.length});
     $('#cohortSummary').innerHTML=`<span class="insight-scope-dot" aria-hidden="true"></span><b>${number(selected.length)} 条匹配岗位</b><span>${escape(scopes.join(' / ')||'全部分析样本')}${!selected.length?' · 暂无匹配，请调整筛选':''}</span>`;
     $('#salaryEstimator').innerHTML=salaryDetail(salary,selected.length);
-    const semanticRows=report.semantic_cloud?.mode==='model-only'?selected.filter(row=>row.semantic_labeled):[],semanticSummary=summarizeCohort(semanticRows);
+    const semanticRows=report.semantic_cloud?.mode==='model-only'?selected.filter(row=>row.semantic_labeled):[];
     const notice=`<p class="insight-card-caption">标签覆盖 ${number(semanticRows.length)} / ${number(selected.length)} 条</p>`;
-    for(const[id,key,title]of [['cohortSkills','skills','技能与技术栈词云'],['cohortTasks','tasks','工作内容词云']]){
-      const cloud=$('#'+id);
-      cloud.innerHTML=semanticRows.length?notice+renderProfileCloud(semanticSummary[key],title):'<p class="insight-chart-empty">暂无标签，请应用已保存标签后重新生成分析</p>';
+    cloudWorkers.get(root)?.terminate();cloudWorkers.delete(root);
+    const showClouds=result=>{for(const[id,key,title]of [['cohortSkills','skills','技能与技术栈词云'],['cohortTasks','tasks','工作内容词云']]){
+      const cloud=$('#'+id);if(!cloud)return;
+      cloud.innerHTML=semanticRows.length?notice+(result?.[key]?renderProfileCloud(result[key].items,title):`<p class="insight-chart-empty" role="status">${escape(result?.error||'正在统计关键词…')}</p>`):'<p class="insight-chart-empty">暂无标签，请应用已保存标签后重新生成分析</p>';
       const count=cloud.querySelectorAll('svg text').length;
       cloud.closest('article').querySelector('h4').textContent=count?`${title} · 前 ${count} 个词`:title;
+    }};
+    showClouds(null);
+    if(semanticRows.length){
+      if(typeof Worker!=='undefined'){
+        const worker=new Worker(new URL('./insight-field-keywords-worker.js',import.meta.url),{type:'module'});cloudWorkers.set(root,worker);
+        worker.onmessage=({data})=>{if(cloudWorkers.get(root)!==worker)return;showClouds(data);worker.terminate();cloudWorkers.delete(root);};
+        worker.onerror=()=>{if(cloudWorkers.get(root)!==worker)return;showClouds({error:'关键词统计暂未完成，请刷新重试。'});worker.terminate();cloudWorkers.delete(root);};
+        worker.postMessage(semanticRows.map(({key,job_key,job_id,platform,row_no,job_name,skills,tasks,evidence,semantic_evidence})=>({key,job_key,job_id,platform,row_no,job_name,skills,tasks,evidence,semantic_evidence})));
+      }else showClouds({skills:buildFieldKeywordCloud(semanticRows,'skills'),tasks:buildFieldKeywordCloud(semanticRows,'tasks')});
     }
     $('#cohortSalaryExperience').innerHTML=renderSalaryExperienceLine(selected);
     $('#cohortEducationDonut').innerHTML=renderDonut(selected,'education','学历要求占比');
@@ -132,7 +145,7 @@ export function renderInsightWorkspace(root,report,{drawProvinceMap=()=>{}}={}){
     drawProvinceMap([]);$('#insightCompanyRanking').innerHTML=renderCompanyRanking([]);
   }else{
     root.querySelectorAll('[data-cohort-filter]').forEach(select=>select.addEventListener('change',update));
-    $('#resetCohort').addEventListener('click',()=>{for(const[, ,id]of filters)$('#'+id).value='';update();});update();
+    $('#resetCohort').addEventListener('click',()=>{for(const[field,,id]of filters){if(field==='employment_type')$('#'+id).querySelectorAll('input').forEach(input=>input.checked=false);else $('#'+id).value='';}update();});update();
   }
   function navigate(id){const target=$('#'+id);if(!target)return;target.scrollIntoView({behavior:typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});for(const button of root.querySelectorAll('[data-insight-section]')){if(button.dataset.insightSection===id)button.setAttribute('aria-current','location');else button.removeAttribute('aria-current');}}
   root.addEventListener('click',event=>{

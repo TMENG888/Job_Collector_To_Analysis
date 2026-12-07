@@ -10,6 +10,7 @@ import {abortReason,waitForRequest} from './assistant_request_budget.mjs';
 import {createCandidateSearch,consultationSnapshot} from './job_assistant_candidates.mjs';
 import {snapshotGrowth} from './assistant_snapshot_policy.mjs';
 import {assertCollectorResources} from './collector_resources.mjs';
+import {deletedJobKeys} from './job_deletion.mjs';
 
 export function assistantIndexCacheDirectory(dataDir){
   const scope=createHash('sha256').update(path.resolve(dataDir)+'\n'+knowledgeDatabasePath(dataDir)).digest('hex').slice(0,20);
@@ -54,7 +55,10 @@ export function createBackgroundAssistantStore(dataDir,{cacheDir,workerTimeoutMs
       roles:Object.entries(cached?.roleSnapshots||{}).map(([role,s])=>({role,rows:s.jobs.length,model_version:s.model_version})),
       progress:pending?.progress||null,error:lastError,concurrency:1};
   }
-  function presented(){return {...cached,report:{...cached.report,snapshot:status()}};}
+  function presented(){
+    const deleted=deletedJobKeys(knowledgeDatabasePath(dataDir));
+    return {...cached,jobs:cached.jobs.filter(j=>!deleted.has(j.key)),roleSnapshots:Object.fromEntries(Object.entries(cached.roleSnapshots||{}).map(([role,s])=>[role,{...s,jobs:s.jobs.filter(j=>!deleted.has(j.key))}])),report:{...cached.report,snapshot:status()}};
+  }
   function finish(task,error,index){
     if(pending!==task)return;pending=null;clearTimeout(task.timer);retiring=task.worker.terminate().then(()=>unlock(task.lease));
     if(error){

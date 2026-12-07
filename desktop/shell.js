@@ -11,7 +11,7 @@
     $('status').textContent=state.workspaceStatus==='ready'?`本地工作台 · ${Math.round((state.zoomFactor||1)*100)}%`:state.workspaceError||'正在加载本地页面…';
   }
   document.querySelectorAll('[data-route]').forEach(button=>button.onclick=safeRun(()=>invoke('workspace',{route:button.dataset.route})));
-  $('workspaceRetry').onclick=safeRun(()=>invoke('workspace',{route:state?.workspaceRoute||'insights',retry:true}));
+  $('workspaceRetry').onclick=safeRun(()=>invoke('workspace',{route:'assistant',retry:true}));
   api.onState(render);
   safeRun(async()=>render(await invoke('state')))();
 })();

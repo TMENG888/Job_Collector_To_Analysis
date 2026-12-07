@@ -43,6 +43,7 @@ function roleRelevance(post,roles){
 }
 function validPost(raw,task){
   if(!raw||raw.platform!=='nowcoder'||typeof raw.content!=='string'||typeof raw.title!=='string'||raw.role_key!==task.interviews.roleKey)return null;
+  raw={...raw};for(const field of ['qwen_annotation','supervised_relevance','annotation_basis'])delete raw[field];
   const url=String(raw.url||'');
   if(!/^https:\/\/www\.nowcoder\.com\/(?:discuss\/\d{1,20}|feed\/main\/detail\/[a-f0-9]{32})$/.test(url))return null;
   const text=raw.content.slice(0,60000),questionExcerpts=questions(text);
@@ -69,7 +70,7 @@ export function emptyInterviewResult(message='尚未检索到当前岗位的本�
   return {status:'ready',mode:'interviews',message,sources:[],interview_statistics:{corpus_posts:0,matched_posts:0,eligible_posts:0,duplicate_posts:0,question_frequency:[],topic_mentions:[],frequency_basis:'去重完整面经正文；仅统计原文问题与主题提及，不代表平台总体题频。'},scope:{roles:[],matched_interviews:0},notice:'面经是网友自述，未经独立核实；岗位JD只能作为考察方向推演。'};
 }
 
-export function createInterviewKnowledgeStore(dataDir,{now=Date.now,enrich=async posts=>posts}={}){
+export function createInterviewKnowledgeStore(dataDir,{now=Date.now}={}){
   let cached=null;
   async function load(){
     let tasks;
@@ -98,26 +99,17 @@ export function createInterviewKnowledgeStore(dataDir,{now=Date.now,enrich=async
   return {
     async trainingCorpus({taskId}={}){const data=await load();return (data.trainingPosts||data.posts).filter(post=>!taskId||post.task_id===taskId);},
     async metadata(){const data=await load();return {provider:'nowcoder',posts:data.posts.length,complete_posts:data.posts.filter(p=>p.content_status==='detail').length,raw_posts:data.raw,duplicate_posts:data.raw-data.posts.length,partial:data.warnings.length>0,warnings:data.warnings};},
-    async search({query='',filters={},limit=8}={}){
+    async search({query='',filters={},limit=8,strictRole=false}={}){
       const scope=interviewQueryScope(filters),roles=scope.roles;
       if(!roles.length)return {...emptyInterviewResult('请先指定要查询面经的岗位方向；不会用全部职业面经混算高频问题。'),status:'clarification'};
       const data=await load(),tokens=terms(String(query||'').slice(0,500));
-      const enriched=(await enrich(data.posts,roles)).map(post=>{
-        const annotation=post.qwen_annotation;
-        if(!annotation)return post;
-        const type=annotation.material_type==='single_interview'?'reported_interview':['interview_collection','reference_guide'].includes(annotation.material_type)?'reference_article':'unverified_context';
-        return {...post,evidence_type:type,question_excerpts:annotation.questions.filter(q=>post.content.includes(q)),annotation_basis:'Qwen标签，非人工核实'};
-      });
-      const matched=enriched.map(post=>{
-        const inference=post.supervised_relevance;
-        const other=roles.includes('智能体/大模型应用')?roleRelevance(post,roles.filter(r=>r!=='智能体/大模型应用')):0;
-        const relevance=inference?inference.rawDecision==='include'?2:inference.decision==='exclude'?other:Math.max(1,other):Math.max(roleRelevance(post,roles),post.qwen_annotation?.label==='include'?1:0);
-        return {post,relevance};
-      }).filter(row=>row.relevance>0);
-      const complete=matched.filter(({post})=>post.content_status==='detail'&&post.evidence_type==='reported_interview'&&(!post.qwen_annotation||post.qwen_annotation.label==='include')&&(!post.supervised_relevance||post.supervised_relevance.rawDecision==='include')),eligible=uniqueQuestionSets(complete);
+      const candidates=data.posts.map(post=>({post,relevance:roleRelevance(post,roles)})).filter(row=>row.relevance>0);
+      const matched=strictRole?candidates.filter(({post})=>roleRelevance(post,roles)===2):candidates;
+      const complete=matched.filter(({post})=>post.content_status==='detail'&&post.evidence_type==='reported_interview'),eligible=uniqueQuestionSets(complete);
       const analyzed=analyzeInterviewPosts(matched.map(({post})=>({...post,role_key:roles.join('、')})),{roleKey:roles.join('、'),now:now(),halfLifeDays:180});
       const influences=new Map(analyzed.rows.map(p=>[p.id,p.influence]));
-      const ranked=matched.map(({post,relevance})=>{
+      const eligibleKeys=new Set(eligible.map(({post})=>post.key));
+      const ranked=matched.filter(({post})=>!strictRole||eligibleKeys.has(post.key)).map(({post,relevance})=>{
         const title=post.title.toLowerCase(),body=post.content.toLowerCase(),hits=tokens.reduce((sum,token)=>sum+(title.includes(token)?3:body.includes(token)?1:0),0),influence=influences.get(post.id);
         return {...post,relevance,influence,retrieval_score:relevance*10+hits+(post.evidence_type==='reported_interview'?6:0)+(post.content_status==='detail'?2:0)+(influence?.score||0)/100};
       }).sort((a,b)=>b.retrieval_score-a.retrieval_score||a.key.localeCompare(b.key));
@@ -138,11 +130,11 @@ export function createInterviewKnowledgeStore(dataDir,{now=Date.now,enrich=async
         const repeatedQuotes=repeated.filter(g=>g.posts.has(post.key)).map(g=>post.question_excerpts.find(q=>questionKey(q)===questionKey(g.question))||g.question);
         const excerpts=[...new Set([...repeatedQuotes,...focus,...post.question_excerpts])].filter(q=>post.content.includes(q)).slice(0,5);
         const quote=excerpts.length?excerpts.join('\n'):post.content.slice(0,1200);
-        return {key:post.key,citation:post.key,source_type:'interview',platform:'nowcoder',title:post.title,url:post.url,quote:redactPersonalInfo(quote).slice(0,1800),question_excerpts:excerpts.map(redactPersonalInfo),content_status:post.content_status,evidence_type:post.evidence_type,role_relevance:post.supervised_relevance?'supervised_'+post.supervised_relevance.decision:post.relevance===2?'title_match':'body_related',annotation_basis:post.annotation_basis||'本地文本特征识别，非人工核实',supervised_relevance:post.supervised_relevance||null,created_at:post.created_at||null,collected_at:post.collected_at||null,metrics_at:post.metrics_at||null,metrics:post.metrics,influence:post.influence,duplicate_count:post.duplicate_count,source_verified:false};
+        return {key:post.key,citation:post.key,source_type:'interview',platform:'nowcoder',title:post.title,url:post.url,quote:redactPersonalInfo(quote).slice(0,1800),question_excerpts:excerpts.map(redactPersonalInfo),content_status:post.content_status,evidence_type:post.evidence_type,role_relevance:strictRole?'title_match':post.supervised_relevance?'supervised_'+post.supervised_relevance.decision:post.relevance===2?'title_match':'body_related',annotation_basis:post.annotation_basis||'本地文本特征识别，非人工核实',supervised_relevance:post.supervised_relevance||null,created_at:post.created_at||null,collected_at:post.collected_at||null,metrics_at:post.metrics_at||null,metrics:post.metrics,influence:post.influence,duplicate_count:post.duplicate_count,source_verified:false};
       });
       return {...emptyInterviewResult(),message:sources.length?`已召回 ${sources.length} 篇牛客材料；当前岗位相关 ${matched.length} 篇，其中 ${eligible.length} 篇完整自述面经可用于本库题频。${eligible.length<10?'样本较少，不称为行业高频。':''}`:'当前岗位未命中本地面经；不能用其他职业或JD推演冒充真实面试题。',sources,
         scope:{roles,matched_interviews:matched.length,frequency_sample_posts:eligible.length,unapplied_filters:['城市','学历','毕业届次','招聘阶段'],scope_notice:'面经通常缺少可靠资格元数据，不套用JD城市/学历/届次筛选，不代表同条件面试统计。'},
-        interview_statistics:{corpus_posts:data.posts.length,raw_posts:data.raw,duplicate_posts:data.raw-data.posts.length,matched_posts:matched.length,eligible_posts:eligible.length,duplicate_question_sets:complete.length-eligible.length,retrieved_posts:sources.length,question_frequency,topic_mentions,partial:data.warnings.length>0,warnings:data.warnings,frequency_basis:'同岗位相关、去重完整自述面经；5题及以上的相同题目集合保守合并，避免改标题/开头转载抬高题频。相同问题仅做文字归一化，每篇最多计一次。主题统计为问题片段提及篇数，不等于同一道题出现次数。'},
+        interview_statistics:{strict_role:strictRole,excluded_weak_posts:candidates.length-matched.length,corpus_posts:data.posts.length,raw_posts:data.raw,duplicate_posts:data.raw-data.posts.length,matched_posts:matched.length,eligible_posts:eligible.length,duplicate_question_sets:complete.length-eligible.length,retrieved_posts:sources.length,question_frequency,topic_mentions,partial:data.warnings.length>0,warnings:data.warnings,frequency_basis:(strictRole?'仅标题岗位相关的':'同岗位相关、')+'去重完整自述面经；5题及以上的相同题目集合保守合并，避免改标题/开头转载抬高题频。相同问题仅做文字归一化，每篇最多计一次。主题统计为问题片段提及篇数，不等于同一道题出现次数。'},
       };
     },
   };

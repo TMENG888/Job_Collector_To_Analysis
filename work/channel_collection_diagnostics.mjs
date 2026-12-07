@@ -5,6 +5,8 @@ const policies = {
   cookie_expired: ['manual','Cookie 已失效','请在官网更新会话后再续采'],
   session_expired: ['manual','会话已过期','请在官网更新会话后再续采'],
   auth_required: ['manual','需要认证','接口返回未认证，请在官网核对登录状态'],
+  browser_connection_failed: ['failed','浏览器连接失败','请检查该渠道原浏览器窗口；连接失败不代表登录失效'],
+  jobonline_client_unavailable: ['failed','页面尚未就绪','官网客户端尚未加载或页面连接中断；未判定登录失效'],
   login_required: ['manual','需要登录','请在官网完成登录'],
   rate_limited: ['paused','触发限流','渠道已暂停，请等待冷却后人工续采'],
   dependency_missing: ['failed','缺少运行依赖','请修复本机运行依赖后再续采'],
@@ -21,6 +23,8 @@ const policies = {
   http_error: ['failed','接口请求失败','接口返回异常 HTTP 状态；请检查渠道服务'],
   api_business_error: ['failed','接口业务异常','接口业务状态异常；不据此断言 Cookie 失效'],
   network_timeout: ['failed','请求超时','未在限定时间内收到响应；请检查网络或渠道服务'],
+  response_timeout: ['failed','接口响应超时','页面操作后未收到目标页的有效接口响应；保留断点，请检查渠道状态'],
+  page_interaction_blocked: ['paused','页面操作受阻','翻页按钮被浮层遮挡或未就绪；已保留断点，检查页面后可继续采集'],
   network_error: ['failed','网络连接异常','连接失败、断开或域名解析异常；请检查网络后再续采'],
   request_cancelled: ['paused','请求已取消','请求被取消；保留已保存数据与断点'],
   response_too_large: ['paused','响应超出保护上限','为保护内存已停止该渠道；请检查响应体或调整配置'],
@@ -55,6 +59,8 @@ function normalizedErrorCode(error) {
   if(['invalid_json','nowcoder_contract'].includes(error?.code))return 'invalid_response';
   if(error?.code==='api_http_error')return 'http_error';
   if(error?.code==='page_business_error')return 'api_business_error';
+  if(error?.code==='page_interaction_blocked'||/locator\.(?:click|tap):[\s\S]*(?:Timeout|intercepts pointer events)/i.test(message))return 'page_interaction_blocked';
+  if(error?.code==='response_timeout')return 'response_timeout';
   if(codes.some(code=>['ETIMEDOUT','ESOCKETTIMEDOUT','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT'].includes(code))||error?.name==='TimeoutError'||/\b(?:TimeoutError|ETIMEDOUT|UND_ERR_(?:CONNECT|HEADERS|BODY)_TIMEOUT)\b|\btimeout\s+\d+\s*ms\s+exceeded/i.test(message))return 'network_timeout';
   if(codes.some(code=>['ECONNRESET','ECONNREFUSED','ENOTFOUND','EAI_AGAIN','ENETUNREACH','EHOSTUNREACH','EPIPE','UND_ERR_SOCKET','request_failed'].includes(code))||/\bfetch failed\b|\bnet::ERR_(?:CONNECTION|NAME_NOT_RESOLVED|INTERNET_DISCONNECTED)/i.test(message))return 'network_error';
   if(error?.name==='AbortError'||['ABORT_ERR','cancelled'].includes(error?.code))return 'request_cancelled';

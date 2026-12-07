@@ -1,3 +1,4 @@
+import {employmentTags} from '../job_collector_ui/public/job-dimensions.js';
 import {hiringCohorts,cohortNeedsReview} from './job_assistant_goal.mjs';
 // Extract only allowlisted matching facts. Never return resume excerpts or identity.
 export function extractResumeProfile(resume='') {
@@ -34,14 +35,14 @@ export function assessResumeJobFit(job,profile){
   const minimum=minimumDegree(job);
   if(degreeLevel[profile.education]&&degreeLevel[minimum]>degreeLevel[profile.education])reasons.push(`学历要求${minimum}，简历为${profile.education}`);
   if(profile.education&&!degreeLevel[minimum]&&!/不限|无要求/.test(minimum))checks.push('学历门槛未明确，需要向招聘方确认');
-  const internship=/实习/.test(title)||job.employment_type==='实习';
+  const internship=/实习/.test(title)||employmentTags(job).includes('实习');
   const campus=/校招|应届|届|在校生/.test(title+' '+exp);
   const graduateYears=hiringCohorts(job);
   if(cohortNeedsReview(job))reasons.push('标题与正文的招聘届次表述存在歧义，待复核前不主推');
   if(profile.graduation_year&&graduateYears.length&&!graduateYears.includes(profile.graduation_year))reasons.push(`招聘届次${[...new Set(graduateYears)].join('/')}，简历为${profile.graduation_year}届`);
   if(profile.graduation_year&&!graduateYears.length)checks.push('招聘届次未明确，不能视为已确认符合毕业年份');
   if(profile.employment_preference==='校招'){
-    if(internship)reasons.push('当前寻找正式校招，不以实习岗位替代');
+    if(internship&&!employmentTags(job).includes('全职'))reasons.push('当前寻找正式校招，不以实习岗位替代');
     if(/高级|资深|专家|总监|架构师/.test(title))reasons.push('资深岗位，不作为校招主推荐');
     const required=exp.match(/(\d+)\s*(?:[-–~至到]\s*\d+\s*)?年/);
     if(required&&Number(required[1])>=1&&!/以下|不限|应届/.test(exp))reasons.push(`要求${exp}，未将实习计为全职年限`);

@@ -29,6 +29,7 @@ export function classifierAnalysisState(state){
   if(state.screening?.ready===true)return {kind:'ready',title:role+' · 可分析',reason:run?.status==='completed'&&run.eligible===false?'使用已有合格模型；本轮候选未替换。':'使用当前岗位的合格专用分类器。'};
   if(state.analysis?.ready===true&&state.analysis.mode==='candidate-trial'&&state.analysis.runId===run?.id)return {kind:'trial',title:role+' · 可试分析',reason:'候选未达标，允许全量试分析；结果仅供探索，不替换合格模型。'};
   if(['preparing','labeling','training'].includes(run?.status))return {kind:'pending',title:role+' · 训练中',reason:'训练完成后，可生成全量分析；未达标候选仅供试分析。'};
+  if(run?.status==='needs_validation')return {kind:'blocked',title:role+' · 技能职责召回待验证',reason:run.message||'综合阈值尚未完成验证，未开始标注；不能据此判断缺少岗位数据。'};
   if(run?.status==='needs_samples'||run?.status==='failed'&&/正负样本不足|有效正负标签不足/.test(run.message||''))return {kind:'blocked',title:role+' · 待补样',reason:'标签已保留；请核对规范检索词，补充有效正负样本后重新标注。'};
   if(state.analysis?.error)return {kind:'blocked',title:role+' · 模型不可用',reason:state.analysis.error};
   if(run?.status==='completed'&&run.eligible===false)return {kind:'blocked',title:role+' · 候选未达标',reason:classifierAcceptanceIssues(run.evaluation).join('；')+'。需补充有效样本后重新训练。'};

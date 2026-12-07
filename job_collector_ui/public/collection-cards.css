@@ -1,0 +1,73 @@
+#detail { container-type:inline-size; }
+.cw-panel-body #tasksView .card.detail { padding:0; margin-top:0; border:0; background:var(--paper); }
+#detail .detail-head { padding:20px; }
+#detail .detail-title { align-items:flex-start; gap:12px; }
+#detail .detail-title>div { min-width:0; }
+#detail .detail-title h2 { font-size:20px; line-height:1.4; overflow-wrap:anywhere; }
+#detail .detail-title .badge { flex-shrink:0; margin-top:4px; }
+#detail .detail-title p { margin:8px 0 0; line-height:1.6; }
+#detail .collection-scope-summary { margin:8px 0 0; font-size:12px; color:var(--muted); }
+#detail .detail-head>.detail-actions { margin-top:16px; }
+#detail .detail-head>.detail-actions>button { min-height:44px; }
+#detail [hidden] { display:none!important; }
+#detail .detail-body { padding:20px; }
+#detail .job-statistics { margin:0; }
+#detail .job-statistics-head { gap:8px; flex-wrap:wrap; }
+#detail .job-statistics-head h3,.collection-section-heading h3 { font-size:14px; font-weight:650; margin:0; }
+#detail .job-statistics-strip { border:1px solid var(--line); border-radius:12px; padding:16px 0; grid-template-columns:repeat(4,minmax(0,1fr)); }
+@container (max-width:600px) { #detail .job-statistics-strip { grid-template-columns:repeat(2,minmax(0,1fr)); row-gap:16px; } }
+#detail .job-statistics-strip>div { padding:0 12px; }
+#detail .job-statistics-strip dd { display:flex; align-items:baseline; flex-wrap:wrap; gap:3px; font-size:24px; font-variant-numeric:tabular-nums; }
+#detail .job-statistics-strip .job-statistic-primary dd { font-size:28px; }
+#detail .job-statistics-strip dd small { margin:0; font-size:12px; }
+.collection-channels { margin-top:24px; }
+.collection-section-heading { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; gap:12px; }
+.collection-section-heading>span { font-size:12px; color:var(--muted); }
+.collection-channel-grid { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
+.collection-channel-card { min-width:0; border:1px solid var(--line); border-radius:10px; padding:14px; background:var(--paper); }
+.collection-channel-card.needs-attention { border-left:3px solid var(--amber); padding-left:12px; }
+.collection-channel-card.is-healthy { border-color:var(--teal); border-left-width:3px; padding-left:12px; }
+.collection-channel-card>header { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.collection-channel-card h4 { margin:0; font-size:14px; font-weight:650; line-height:1.5; flex-shrink:0; }
+.collection-channel-card .channel-heartbeat { white-space:normal; text-align:right; min-width:0; }
+.collection-channel-card .channel-heartbeat small { font-size:12px; line-height:1.4; }
+.collection-channel-card>dl { display:flex; flex-wrap:wrap; gap:12px 24px; margin:12px 0 0; }
+.collection-channel-card>dl>div { display:flex; align-items:baseline; gap:8px; }
+.collection-channel-card dt { font-size:12px; color:var(--muted); }
+.collection-channel-card dd { margin:0; font-size:18px; font-weight:600; font-variant-numeric:tabular-nums; }
+.collection-channel-card dd small { font-size:12px; font-weight:400; color:var(--muted); margin-left:4px; }
+.collection-channel-card .collection-channel-reason { margin:12px 0 0; font-size:12px; line-height:1.6; color:var(--amber); overflow-wrap:anywhere; }
+.collection-channel-card .collection-channel-ingestion { margin:12px 0 0; font-size:12px; line-height:1.6; color:var(--muted); overflow-wrap:anywhere; }
+.collection-channel-controls { margin-top:12px; padding-top:10px; border-top:1px solid var(--line); font-size:12px; }
+.collection-channel-controls .channel-verification-actions { display:flex; gap:8px; justify-content:flex-start; }
+.collection-channel-controls button { min-height:44px; padding:8px 12px; border:1px solid var(--line); border-radius:8px; background:var(--soft); color:var(--teal-dark); text-decoration:none; white-space:normal; text-align:center; }
+.collection-channel-controls button:hover { background:var(--teal-soft); text-decoration:none; }
+.collection-channel-controls .channel-verification-reason { display:none; }
+#detail .collection-section { margin:24px 0 0; padding-top:20px; border-top:1px solid var(--line); font-size:13px; }
+#detail .collection-section>p { color:var(--muted); line-height:1.7; }
+#detail .collection-config-list { margin:0 0 12px; display:grid; gap:12px; }
+#detail .collection-config-list>div { display:grid; grid-template-columns:52px minmax(0,1fr); gap:12px; line-height:1.7; }
+#detail .collection-config-list dt { color:var(--muted); }
+#detail .collection-config-list dd { margin:0; overflow-wrap:anywhere; }
+#detail .collection-section .interview-panel { margin:0; padding:0; border:0; box-shadow:none; }
+#detail .collection-section .log { height:320px; min-height:0; max-width:100%; margin:0; font-size:12px; }
+#detail summary:focus-visible { outline:2px solid var(--teal); outline-offset:2px; border-radius:4px; }
+.career-app .assistant-preparation-card { background:var(--paper); border:1px solid var(--line); padding:20px; border-radius:14px; box-shadow:none; }
+.assistant-preparation-card .assistant-collection-head { align-items:flex-start; flex-wrap:wrap; gap:8px 12px; }
+.assistant-preparation-card .assistant-collection-head h3 { flex:1 1 200px; font-size:16px; line-height:1.5; margin:0; }
+.assistant-preparation-card [data-preparation-status] { flex-shrink:0; border-radius:6px; padding:4px 8px; background:var(--teal-soft); color:var(--teal-dark); font-size:12px; }
+.assistant-preparation-card[data-status=paused] [data-preparation-status] { color:var(--amber); background:var(--soft); }
+.assistant-preparation-card .preparation-current { margin:16px 0 12px; border-left:3px solid var(--teal); padding:2px 0 2px 12px; }
+.assistant-preparation-card .preparation-current p { margin:0; font-size:14px; line-height:1.6; }
+.assistant-preparation-card [data-preparation-progress]:not(:empty) { margin-top:8px; font-size:20px; font-weight:650; font-variant-numeric:tabular-nums; }
+.assistant-preparation-card .preparation-scope { margin:12px 0; color:var(--muted); font-size:12px; line-height:1.7; }
+.assistant-preparation-card .assistant-collection-buttons { margin:16px 0 0; }
+.assistant-preparation-card .preparation-plan { margin-top:16px; border:0; border-top:1px solid var(--line); border-radius:0; padding:0; background:transparent; }
+.assistant-preparation-card .preparation-plan summary { font-size:12px; color:var(--muted); gap:8px; }
+.assistant-preparation-card .preparation-plan summary::before { content:'›'; font-size:18px; }
+.assistant-preparation-card .preparation-plan[open] summary::before { transform:rotate(90deg); }
+.assistant-preparation-card .preparation-plan ol { padding-left:22px; font-size:13px; line-height:1.7; }
+.assistant-preparation-card .preparation-plan li { margin:8px 0; }
+.assistant-preparation-card .preparation-plan p { font-size:12px; line-height:1.7; color:var(--muted); }
+@container (min-width:720px) { .collection-channel-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@container (max-width:380px) { #detail .detail-head,#detail .detail-body { padding:14px; } #detail .job-statistics-strip>div { padding:0 8px; } #detail .job-statistics-strip dd,#detail .job-statistics-strip .job-statistic-primary dd { font-size:22px; } .collection-channel-card>header { flex-wrap:wrap; gap:6px; } .collection-channel-card .channel-heartbeat { align-items:flex-start; text-align:left; } }

@@ -136,7 +136,25 @@ export function zhaopinSessionRequest(keyword, city, pageIndex, session, pageSiz
   };
 }
 
-export async function fetchZhaopinSessionPage(request, keyword, city, pageIndex, session, pageSize=20) {
+const responseRetryDelays=[15000,30000];
+// Retry the same page only; the collector commits progress after validation.
+export async function fetchZhaopinSessionPage(request, keyword, city, pageIndex, session, pageSize=20,{wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),onRetry=event=>console.warn(`[智联延迟重试] ${keyword}/${city.name} 第${pageIndex}页，${event.delayMs/1000}秒后第${event.retry}/2次重试；${JSON.stringify(event.diagnostic||{code:event.code})}`)}={}) {
+  for(let attempt=0;;attempt++){
+    try{return await fetchZhaopinSessionPageOnce(request,keyword,city,pageIndex,session,pageSize);}
+    catch(error){
+      if(error.code!=='invalid_response')throw error;
+      if(attempt>=responseRetryDelays.length){
+        error.message+=`；当前页延迟重试2次仍失败，已保留断点${error.responseDiagnostic?'；诊断='+JSON.stringify(error.responseDiagnostic):''}`;
+        error.retryAttempts=attempt;throw error;
+      }
+      const delayMs=responseRetryDelays[attempt];
+      await onRetry({keyword,city:city.name,page:pageIndex,retry:attempt+1,delayMs,code:error.code,diagnostic:error.responseDiagnostic});
+      await wait(delayMs);
+    }
+  }
+}
+
+async function fetchZhaopinSessionPageOnce(request, keyword, city, pageIndex, session, pageSize) {
   const contract = zhaopinSessionRequest(keyword, city, pageIndex, session, pageSize);
   let response;
   try {
@@ -155,6 +173,11 @@ export async function fetchZhaopinSessionPage(request, keyword, city, pageIndex,
   if ([401, 403, 429].includes(status)) throw fail(`HTTP ${status}，会话可能失效；请在登录助手重新登录`, 'access_blocked');
   if (status !== 200) throw fail(`HTTP ${status}`, 'http_error');
   let body; try { body = JSON.parse(await response.text()); } catch { throw fail('响应不是有效岗位 JSON', 'verification_required'); }
+  const accessHint=[body?.message,body?.msg,body?.data?.message,body?.data?.statusDescription].filter(v=>typeof v==='string').join(' ');
+  if(Number(body?.code)===101||/请.*登录|登录.*(?:失效|过期)|会话.*(?:失效|过期)|token.*(?:expired|invalid)|captcha|验证码|安全验证|人机验证|访问受限|请求.*频繁|限流|rate.?limit/i.test(accessHint)){
+    await request.penalize?.('zhaopin_access_required',30*60*1000);
+    throw fail('接口要求登录、验证或限制访问，停止当前渠道并保留断点','access_blocked');
+  }
   // 风控校验页只针对当前关键词/城市条件：记录并让位，不整渠道停采。
   // 旧行为由 polite_http_client 按来源记 900 秒长冷却并抛出 stopChannel，
   // 导致 45 个组合里只要有一个命中就整轮 0 行、且后续轮次被 retainedChannelErrors 永久跳过。
@@ -167,15 +190,23 @@ export async function fetchZhaopinSessionPage(request, keyword, city, pageIndex,
       {code: 'verification_required', stopChannel: false, conditionScoped: true},
     );
   }
-  const parsed = parseZhaopinApi(body, status);
-  if (parsed.rows.some(row => !zhaopinJobId(row) || !String(row.name ?? '').trim())) throw fail('岗位缺少稳定 ID 或标题');
-  const count = Number(body?.data?.count);
-  return { ...parsed, count: Number.isFinite(count) && count > 0 ? count : parsed.total };
+  try{
+    const parsed = parseZhaopinApi(body, status);
+    if (parsed.rows.some(row => !zhaopinJobId(row) || !String(row.name ?? '').trim())) throw fail('岗位缺少稳定 ID 或标题');
+    const count = Number(body?.data?.count),total=Number.isFinite(count)&&count>0?count:parsed.total;
+    if(!Number.isSafeInteger(total)||total<0||total===0&&parsed.rows.length)throw fail('岗位列表与分页总数不一致');
+    return { ...parsed, count:total };
+  }catch(error){
+    const numeric=value=>value!=null&&Number.isFinite(Number(value))?Number(value):null;
+    // Whitelist structural facts; never persist cookies, tokens or full bodies.
+    error.responseDiagnostic={httpStatus:status,code:numeric(body?.code),dataStatusCode:numeric(body?.data?.statusCode),hasData:!!body?.data,listIsArray:Array.isArray(body?.data?.list),listLength:Array.isArray(body?.data?.list)?body.data.list.length:null,count:numeric(body?.data?.count),isEndPage:numeric(body?.data?.isEndPage),missingJobIdentity:Array.isArray(body?.data?.list)?body.data.list.some(row=>!zhaopinJobId(row)||!String(row?.name??'').trim()):null};
+    throw error;
+  }
 }
 
 // 深翻页采集一个关键词/城市条件，直到 count 上限或 endPage。
 // 返回与 collect_public_job_platforms 标准化格式一致的行。
-export async function collectZhaopinSession(keyword, city, { request, session, maxPages=100, maxRows=Infinity, pageSize=20, startPage=1, seenIds=[], previousPagination=null, onPage=()=>{}, onProgress=()=>{} } = {}) {
+export async function collectZhaopinSession(keyword, city, { request, session, maxPages=100, maxRows=Infinity, pageSize=20, startPage=1, seenIds=[], previousPagination=null, onPage=()=>{}, onProgress=()=>{},wait,onRetry } = {}) {
   if (!session?.cookie) throw fail('缺少本人登录会话 cookie；请先运行 zhaopin_login_helper.mjs', 'session_missing');
   // 已知 ID 来自断点：命中不算新增，但绝不能因此判定 «空页» 结束条件。
   // 旧实现每次从 p1 重放并只做行级去重，重复页会吃掉风控额度，且 lowStreak 让位会误杀未完条件。
@@ -184,7 +215,7 @@ export async function collectZhaopinSession(keyword, city, { request, session, m
   let total = 0, page = Math.max(1, Number(startPage) || 1), endReached = false, pagesFetched=0, pagination=previousPagination;
   const pageLimit = Math.max(1, Number(maxPages) || 100), rowLimit = Math.max(1, Number(maxRows) || Infinity);
   for (; page <= pageLimit; page++) {
-    const result = await fetchZhaopinSessionPage(request, keyword, city, page, session, pageSize);
+    const result = await fetchZhaopinSessionPage(request, keyword, city, page, session, pageSize,{wait,onRetry});
     pagesFetched++;total = result.count;
     if(!Number.isSafeInteger(total)||total<0||total===0&&result.rows.length)throw fail('岗位列表与分页总数不一致');
     const signature=pageSignature(result.rows.map(zhaopinJobId));

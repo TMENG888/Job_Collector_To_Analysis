@@ -40,7 +40,7 @@ const modelId=turn.conversationId;
 turn=await modelAgent.run(index,{message:'换成上海',conversationId:modelId,useModel:false});assert.equal(turn.execution,'local');assert.equal(requests.length,4);assert.equal(turn.filters.city,'上海');
 modelAgent.reset(modelId);await assert.rejects(modelAgent.run(index,{message:'继续',conversationId:modelId}),/过期/);modelAgent.close();
 const forbidden=createChatAgent({getModel:async()=>fakeModel,fetcher:async()=>call('run_shell')});
-turn=await forbidden.run(index,{message:'找北京岗位',useModel:true});assert.equal(turn.execution,'local-fallback');assert.ok(turn.trace.every(t=>t.tool!=='run_shell'));forbidden.close();
+turn=await forbidden.run(index,{message:'找北京岗位',useModel:true});assert.equal(turn.execution,'local-fallback');assert.ok(turn.trace.filter(t=>t.tool==='run_shell').every(t=>t.status==='failed'&&t.phase==='authorization'));forbidden.close();
 const invalid=createChatAgent({getModel:async()=>fakeModel,fetcher:async()=>({ok:true,json:async()=>({choices:[{message:{content:'编造证据[J999]'}}]})})});
 turn=await invalid.run(index,{message:'找岗位',useModel:true});assert.equal(turn.execution,'local-fallback');assert.ok(!turn.answer.includes('J999'));invalid.close();
 const authFailure=createChatAgent({getModel:async()=>fakeModel,fetcher:async()=>({ok:false,status:401})});

@@ -142,6 +142,7 @@ export function normalizeNowcoderJob(record,{roleKey,careerJobId=null,recruitTyp
     query_keyword:[roleKey,...keys.slice(0,2)].filter(Boolean).join(' | '),
     query_city:(String(job.jobCity||'').split(/[,，\s]+/).filter(Boolean)[0])||'',
     employment_type:(recruitTypes.find(x=>x.id===type)||{}).name||encoded.get(Number(job.encodedType))||'',
+    employment_type_code:job.encodedType,recruitment_type_code:type,
     tags:keys.join(' | '),
     skills:keys.join(' | '),
     job_description:`${plain(ext.infos)}${plain(ext.requirements)?`\n\n【任职要求】\n${plain(ext.requirements)}`:''}`.trim(),
@@ -406,7 +407,7 @@ export async function collectNowcoderJobs({taskId,outputDir,settings,request,onE
       return result;
     }catch(error){
       stopped=true;reason=error.message;
-      const budget=['request_budget','cancelled'].includes(error.code);
+      const budget=['request_budget','cancelled','TASK_PAUSED'].includes(error.code);
       const errorCode=channelErrorDiagnostic([error]).code;
       // 非渠道级失败（预算用尽 / 连通性故障 / 条件级让位）只写观察窗与状态文件，本轮交回上层继续；
       // 其余失败必须带上 stopChannel 抛出，否则渠道层只看到 undefined，清单里会留下「无错却无数据」的假完成。

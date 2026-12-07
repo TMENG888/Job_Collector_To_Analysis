@@ -32,15 +32,15 @@ try{
  const task={id,status:'partial',currentStage:'',collectUntilExhausted:true,targetRows:null,platforms:['iguopin','liepin'],message:'旧统计候选9999，有效7777',interviews:{enabled:true,status:'completed',candidates:862,details:860},metrics:{knowledgeRows:3,validRows:7777,candidates:9999,publicRows:9999,jobStats:stats,liveCollection:{platformCounts:{iguopin:9999,nowcoder:1}},channelVerification:{},channelDiagnostics:{}}};
  let html=renderCollectionDashboard(task,format);assert.match(html,/牛客岗位/);assert.match(html,/资料完整/);assert.match(html,/待补全/);assert.doesNotMatch(html,/9999|7777|862|860|公开渠道|最终交付|去重入库|候选岗位|多平台采集/);
  assert.equal(collectionProgress(task).count,3);assert.equal(collectionProgress(task).percent,null);assert.equal(collectionStatusLabel(task),'本轮已结束');assert.doesNotMatch(collectionTaskSummary(task),/9999|7777/);
- assert.match(html,/data-statistics-scope="jobs"/);assert.match(html,/<td>牛客岗位<\/td><td>1 条<\/td><td>1<\/td>/);
- assert.match(html,/<th scope="row">合计<\/th><td>3 条<\/td><td>2<\/td>/);
+ assert.match(html,/data-statistics-scope="jobs"/);assert.match(html,/aria-label="牛客岗位采集进度"[\s\S]*?<dt>已入库<\/dt><dd>1<small>条<\/small>[\s\S]*?<dt>资料完整<\/dt><dd>1<small>条<\/small>/);
+ assert.match(html,/<dt>已入库<\/dt><dd>3<small>条<\/small>/);assert.match(html,/<dt>资料完整<\/dt><dd>2<small>条<\/small>/);
  const interviewHtml=renderInterviewPanel(task,format);assert.match(interviewHtml,/data-statistics-scope="interviews"/);assert.match(interviewHtml,/862/);assert.match(interviewHtml,/860/);assert.match(interviewHtml,/待补正文/);assert.doesNotMatch(interviewHtml,/9,999|7,777|时效半衰期|采集目标/);
  assert.equal(collectionCounts({native:{platformCounts:{iguopin:1,liepin:1,nowcoder:1}}}).candidates,3);
  // Writes after the task finished must invalidate the snapshot, even though
  // task.validRows and task.message remain unchanged.
  await writeNativeChannelRows(dir,id,[row('猎聘','3'),row('智联招聘','4')]);
  stats=await taskJobStatistics(dir,id);assert.equal(stats.rows,4);assert.equal(stats.completeRows,4);assert.equal(stats.incompleteRows,0);
- html=renderCollectionDashboard({...task,metrics:{...task.metrics,jobStats:stats}},format);assert.match(html,/<th scope="row">合计<\/th><td>4 条<\/td><td>4<\/td>/);
+ html=renderCollectionDashboard({...task,metrics:{...task.metrics,jobStats:stats}},format);assert.match(html,/<dt>已入库<\/dt><dd>4<small>条<\/small>/);assert.match(html,/<dt>资料完整<\/dt><dd>4<small>条<\/small>/);
  const empty={...task,metrics:{knowledgeRows:0,jobStats:null,jobStatsError:'blocked'}};html=renderCollectionDashboard(empty,format);assert.match(html,/统计暂不可用/);assert.match(html,/—/);assert.doesNotMatch(html,/7777|9,999/);
  console.log('PASS job statistics: authoritative live SQLite, revision cache, post-finish updates, task isolation, channel totals, hidden Nowcoder jobs, independent article store/UI, stale snapshot rejection, unavailable state.');
 }finally{assert.equal(path.dirname(dir),path.resolve(os.tmpdir()));await fs.rm(dir,{recursive:true,force:true});}

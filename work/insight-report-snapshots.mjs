@@ -6,9 +6,9 @@ import {snapshotGrowth} from './assistant_snapshot_policy.mjs';
 
 export const insightSnapshotContract='insight-report-snapshot-v1';
 const hash=value=>createHash('sha256').update(value).digest('hex');
-export function insightSnapshotContext({inputFile='kb://all',role,classifier,semanticCloud,analysisMode='full',sampleSize=300,sheetName='岗位数据'}){
+export function insightSnapshotContext({inputFile='kb://all',role,classifier,semanticCloud,analysisMode='full',sampleSize=300,sheetName='岗位数据',processingRulesHash}){
   if(!role||!classifier?.version||!classifier?.artifact_sha256)throw Error('报告快照缺少岗位或分类器版本');
-  return {contract:insightSnapshotContract,inputFile,role,analysisMode,sampleSize:analysisMode==='full'?null:sampleSize,sheetName,
+  return {contract:insightSnapshotContract,inputFile,role,analysisMode,sampleSize:analysisMode==='full'?null:sampleSize,sheetName,...(processingRulesHash?{processingRulesHash}:{}),
     classifier:{version:classifier.version,sha256:classifier.artifact_sha256,threshold:classifier.threshold,runId:classifier.id||'',experimental:classifier.experimental===true},
     semantics:{id:semanticCloud?.id||'',sha256:semanticCloud?.sha256||''}};
 }
@@ -20,7 +20,7 @@ export function reportMatchesContext(report,context,{legacy=false}={}){
     report.role_classifier?.threshold===context.classifier.threshold&&(report.qwen_classification?.run_id||'')===context.classifier.runId&&
     !!report.experimental===context.classifier.experimental&&(report.semantic_cloud?.run_id||'')===context.semantics.id&&
     (!legacy||context.analysisMode==='full'&&context.inputFile==='kb://all'&&report.salary?.daily_conversion_days===21.75)&&
-    (!report.analysis_snapshot||report.analysis_snapshot.contextKey===insightSnapshotContextKey(context));
+    (context.processingRulesHash?report.analysis_snapshot?.contextKey===insightSnapshotContextKey(context):!report.analysis_snapshot||report.analysis_snapshot.contextKey===insightSnapshotContextKey(context));
 }
 export function createInsightReportSnapshots(filename,{legacyFile}={}){
   let initialized=false;const misses=new Map();
@@ -55,6 +55,8 @@ export function createInsightReportSnapshots(filename,{legacyFile}={}){
     try{const row=db.prepare('SELECT metadata FROM insight_report_snapshots WHERE context_key=? ORDER BY generated_at DESC LIMIT 1').get(contextKey);metadata=row?JSON.parse(row.metadata):null;
       if(!metadata&&adoptHistory&&db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='analyses'").get())historyVersion=JSON.stringify(db.prepare('SELECT max(created_at) AS latest,count(*) AS n FROM analyses WHERE role=?').get(context.role));
     }finally{db.close();}
+    const guard=open();let deletedAt=null;try{if(guard.prepare("SELECT 1 FROM sqlite_master WHERE name='job_deletions'").get())deletedAt=guard.prepare('SELECT max(deleted_at) latest FROM job_deletions').get()?.latest;}finally{guard.close();}
+    if(deletedAt&&(!metadata||Date.parse(metadata.generatedAt)<=Date.parse(deletedAt)))return null;
     if(!metadata&&adoptHistory){
       let legacyVersion='';if(legacyFile){try{const stat=fs.statSync(legacyFile);legacyVersion=stat.size+':'+stat.mtimeMs;}catch(error){if(error.code!=='ENOENT')throw error;}}
       const missVersion=historyVersion+'|'+legacyVersion+'|'+legacySemanticModifiedAt;

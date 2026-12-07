@@ -1,5 +1,11 @@
 # Third-party notices
 
+## PDF.js v5.4.624
+
+`job_collector_ui/public/vendor/pdfjs/` — https://github.com/mozilla/pdf.js — Apache-2.0.
+
+The bundled library, worker, styles, character maps, fonts and WebAssembly support files retain their license notices. See the bundled `LICENSE`, `cmaps/LICENSE`, `standard_fonts/LICENSE_FOXIT`, `standard_fonts/LICENSE_LIBERATION` and the individual `wasm/LICENSE_*` files for component-specific terms.
+
 ## D3 v7.9.0
 
 https://github.com/d3/d3 — ISC License

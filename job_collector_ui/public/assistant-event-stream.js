@@ -21,7 +21,7 @@ export async function readAssistantEvents(body,onEvent,{signal}={}){
   }finally{signal?.removeEventListener('abort',cancel);await reader.cancel().catch(()=>{});reader.releaseLock();}
 }
 
-export async function requestAssistantStream(url,body,onEvent,{fetcher=fetch,signal,timeoutMs=240000}={}){
+export async function requestAssistantStream(url,body,onEvent,{fetcher=fetch,signal,timeoutMs=330000}={}){
   const controller=new AbortController(),abort=()=>controller.abort();signal?.addEventListener('abort',abort,{once:true});
   if(signal?.aborted)controller.abort();
   const timer=setTimeout(abort,timeoutMs);let turn=null;

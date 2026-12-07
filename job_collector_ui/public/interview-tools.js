@@ -11,7 +11,7 @@ export function renderInterviewPanel(task,{number,escapeHtml}){
   const detail=data.status==='running'?(data.phase==='detail'?'正在补全正文':'正在检索面经')+(data.currentKeyword?' · '+data.currentKeyword:''):diagnostic?.reason|| (data.status==='blocked'?'原因待核实，请查看本机执行日志。':targetReached?'已达到目标篇数；清空或提高目标后可从断点继续。':data.status==='budget_paused'?'已保存断点，可继续采集。':data.status==='paused'?'采集已停止，保留断点。':'');
   return `<section class="interview-panel" data-statistics-scope="interviews" data-state="${escapeHtml(state)}" aria-label="面经独立采集进度">
     <header><div><h3>牛客面经 <span class="interview-state" data-state="${escapeHtml(state)}">${enabled?escapeHtml(stateLabel):'未启用'}</span></h3></div>
-      <div class="interview-actions"><button class="ghost" data-interview="configure" ${['running','stopping'].includes(task.status)?'disabled title="任务运行期间不可修改配置"':''}>高级设置</button><button class="ghost" data-interview="classifier">Qwen 标注与训练</button><button class="secondary" data-interview="ranking" ${data.candidates?'':'disabled title="采集到面经后可查看排行"'}>查看排行</button></div>
+      <div class="interview-actions"><button class="ghost" data-interview="configure" ${['running','stopping'].includes(task.status)?'disabled title="任务运行期间不可修改配置"':''}>高级设置</button><button class="secondary" data-interview="ranking" ${data.candidates?'':'disabled title="采集到面经后可查看排行"'}>查看排行</button></div>
     </header>
     ${enabled?`<div class="interview-stats"><div><span>已发现</span><strong>${number(data.candidates||0)} <small>篇</small></strong></div><div><span>正文已保存</span><strong>${number(data.details||0)} <small>篇</small></strong></div><div><span>待补正文</span><strong>${number(Math.max(0,(data.candidates||0)-(data.details||0)))} <small>篇</small></strong></div></div>
     <div class="interview-panel-footer">${detail?`<p class="interview-note">${escapeHtml(detail)}</p>`:''}${validDate(data.updated_at)?`<time datetime="${escapeHtml(data.updated_at)}">更新于 ${escapeHtml(new Date(data.updated_at).toLocaleTimeString('zh-CN'))}</time>`:''}</div>`:'<p class="interview-note">当前任务未启用面经，可在高级设置中恢复默认采集。</p>'}
@@ -57,10 +57,6 @@ export function installInterviewTools({api,toast,refresh,getTask,escapeHtml,numb
     if(action==='prev'||action==='next'){offset=Math.max(0,offset+(action==='prev'?-20:20));await renderPage({focus:true});return;}
     if(action==='refresh-ranking'){await renderPage({focus:true});return;}
     if(!task)return;
-    if(action==='classifier'){
-      const {openInterviewClassifier}=await import('./interview-classifier.js?v=20261118-usage-only');
-      await openInterviewClassifier({api,toast,escapeHtml,number,taskId:task.id,title:task.label||task.primaryKeyword||'牛客面经'});return;
-    }
     if(action==='configure'){
       taskId=task.id;const settings=task.interviews?.settings||{};
       formError.hidden=true;formError.textContent='';form.querySelector('.interview-advanced').open=false;

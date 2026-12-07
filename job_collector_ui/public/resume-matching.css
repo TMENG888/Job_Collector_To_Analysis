@@ -33,3 +33,7 @@
 #matchingView .rm-matches .rm-filters{padding-top:0;border-top:0;gap:10px}
 @media(max-width:1150px){#matchingView .rm-split.has-memory{grid-template-columns:minmax(280px,320px) minmax(0,1fr);gap:20px}#matchingView .rm-memory{padding-right:18px}#matchingView .rm-matches .rm-filters>label:not(.rm-checkbox){flex:1;min-width:126px}}
 @media(max-width:960px){#matchingView .rm-split.has-memory{grid-template-columns:minmax(0,1fr)}#matchingView .rm-memory{position:static;padding:0 0 20px;border-right:0;border-bottom:1px solid var(--line)}#matchingView .rm-messages{max-height:280px}#matchingView .rm-memory .rm-profile{max-height:none}#matchingView .rm-composer-tools [data-rm-send]{margin-left:auto}}
+
+.rm-employment-filter { display:flex; flex-wrap:wrap; gap:8px; margin:0; padding:8px; border:1px solid var(--border); border-radius:8px; min-width:0; }
+.rm-employment-filter legend { font-size:12px; color:var(--muted); }
+.rm-employment-filter label { min-height:44px; padding:0 6px; }

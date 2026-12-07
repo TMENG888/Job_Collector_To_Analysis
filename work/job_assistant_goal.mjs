@@ -1,3 +1,4 @@
+import {employmentTags} from '../job_collector_ui/public/job-dimensions.js';
 // Public, allowlisted preferences only. Never store resume text or identity here.
 const negative=/(?:不看|不要|不找|排除|不考虑|不是|不混入?|而非|不包含|不推荐|不能|禁止)(?:用|使用|推荐|提供|混入|采用)?\s*$/;
 const positive=(text,re)=>[...text.matchAll(re)].filter(m=>!negative.test(text.slice(Math.max(0,m.index-12),m.index)));
@@ -34,7 +35,7 @@ export function updateCareerGoal(message,previous={},profile={}){
   if(conditionReleased(text,'学历')){delete goal.education;goal.education_source='unrestricted';}
   for(const [field,terms]of [['city','城市|地区'],['experience','经验|年限'],['roles','岗位|岗位方向']]){
     if(conditionReleased(text,terms))goal[field+'_source']='unrestricted';
-    else if(field==='city'&&/北京|上海|广州|深圳|杭州|成都|南京|武汉/.test(text)||field==='experience'&&/\d+\s*年|应届/.test(text))goal[field+'_source']='user';
+    else if(field==='city'&&/北京|上海|广州|深圳|杭州|成都|南京|武汉/.test(text)||field==='experience'&&/\d+\s*年/.test(text))goal[field+'_source']='user';
   }
   const periods=positive(text,/日薪|时薪|月薪|年薪|年包|总包|一天|每个月|每月|一年|每年/g);
   if(periods.length)goal.salary_period=/日薪|一天/.test(periods.at(-1)[0])?'day':/时薪/.test(periods.at(-1)[0])?'hour':/年薪|年包|总包|一年|每年/.test(periods.at(-1)[0])?'year':'month';
@@ -49,7 +50,8 @@ export function updateCareerGoal(message,previous={},profile={}){
 export function applyCareerGoal(filters,goal){
   const next={...filters};
   if(goal.education&&!next.education)next.candidate_education=goal.education;
-  if(goal.stage&&goal.stage_source!=='resume'){next.career_stage=goal.stage;if(goal.stage==='all')delete next.employment_type;else next.employment_type=goal.stage==='internship'?'实习':'全职';}
+  if(Array.isArray(next.employment_type)&&next.employment_type.length>1){delete next.career_stage;}
+  else if(goal.stage&&goal.stage_source!=='resume'){next.career_stage=goal.stage;if(goal.stage==='all')delete next.employment_type;else next.employment_type=goal.stage==='internship'?'实习':goal.stage==='campus'?'应届':'全职';}
   else if(!goal.stage&&goal.stage_source==='user')delete next.career_stage;
   if(goal.education_source==='unrestricted'){delete next.education;delete next.candidate_education;}
   if(goal.city_source==='unrestricted'){delete next.city;delete next.cities;delete next.exclude_cities;}
@@ -78,17 +80,15 @@ export function cohortNeedsReview(job){
 }
 export function jobCareerStage(job){
   const title=String(job.job_name||''),body=String(job.description||'');
-  if(/实习/.test(title)||job.employment_type==='实习')return 'internship';
+  if(/实习/.test(title)||employmentTags(job).includes('实习'))return 'internship';
   if(/校招|校园招聘|应届|毕业生|\d{2}届/.test(title+' '+String(job.experience||''))||hiringCohorts(job).length||/(?:面向|招收|招募).{0,15}(?:应届|毕业生)/.test(body))return 'campus';
   return 'social';
 }
 export function matchesCareerGoal(job,filters={}){
   if(filters.graduation_year&&cohortNeedsReview(job))return false;
-  if(filters.career_stage==='formal'&&jobCareerStage(job)==='internship')return false;
-  if(filters.career_stage&&!['all','formal'].includes(filters.career_stage)&&jobCareerStage(job)!==filters.career_stage)return false;
-  if(filters.career_stage==='campus'){
-    const exp=String(job.experience||'');if(/(?:[1-9]\d*)\s*(?:[-–~至到]\s*\d+\s*)?年/.test(exp)&&!/不限|以下|应届/.test(exp))return false;
-  }
+  if(filters.career_stage==='formal'&&jobCareerStage(job)==='internship'&&!employmentTags(job).includes('全职'))return false;
+  if(filters.career_stage&&!['all','formal'].includes(filters.career_stage)&&!(filters.career_stage==='campus'?employmentTags(job).includes('应届'):jobCareerStage(job)===filters.career_stage))return false;
+
   const years=hiringCohorts(job);
   return !filters.graduation_year||!years.length||years.includes(Number(filters.graduation_year));
 }

@@ -109,5 +109,5 @@ test('manual issue status persists separately and never changes the original rep
 
 test('UI rendering escapes source values, shows denominators and never replaces missing audit counts with zero',async()=>{
   const {database}=await fixture(),r=buildJobQuality(database);r.scope.label='<script>bad()</script>';
-  const html=renderQualityReport(r);assert.ok(!html.includes('<script>'));assert.match(html,/&lt;script&gt;/);assert.match(html,/历史入库批次未留痕/);assert.match(html,/非面议薪资文本/);assert.match(html,/每平台、每类最多20条样例/);
+  const html=renderQualityReport(r);assert.ok(!html.includes('<script>'));assert.match(html,/&lt;script&gt;/);assert.match(html,/暂无历史入库记录/);assert.match(html,/<span>输入条次<\/span><strong>—<\/strong>/);assert.match(html,/非面议薪资文本/);assert.match(html,/每平台、每类最多20条样例/);
 });

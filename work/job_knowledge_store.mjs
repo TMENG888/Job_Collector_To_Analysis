@@ -1,10 +1,11 @@
+import {experienceGroup} from '../job_collector_ui/public/job-dimensions.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash,randomUUID} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {setImmediate as yieldToLoop} from 'node:timers/promises';
-import {roleFamilies,skillRules,normalizeSalary,normalizeEmploymentType} from './job_knowledge_schema.mjs';
+import {roleFamilies,skillRules,normalizeSalary,normalizeEmployment} from './job_knowledge_schema.mjs';
 import {roleSections} from './role-evidence-v2.mjs';
 import {cityName} from '../job_collector_ui/public/insight-cohorts.js';
 import {parseChannelCsv} from './public_channel_csv.mjs';
@@ -16,6 +17,9 @@ import {roleClassifier,supervisedRoleFamilies,roleScreeningStatus,roleScreeningC
 import {knowledgeDatabasePath,storageError} from './knowledge_storage.mjs';
 import {initializeIngestionAudit,beginIngestionAudit} from './knowledge_ingestion_audit.mjs';
 import {openProcessedCache,readProcessingBatch} from './job_processing_cache.mjs';
+import {ensureEmptyJdSchema,suppressDeletedEmptyJob,cleanupEmptyJd,readEmptyJdPolicy} from './empty_jd_cleanup.mjs';
+import {dedupEnabled,jdGroup,flushJdDedup,dedupStats,dedupSources} from './jd_dedup.mjs';
+import {ensureJobDeletionSchema,isDeletedJob} from './job_deletion.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 export const defaultKnowledgeDir=()=>process.env.JOB_UI_DATA_DIR?path.resolve(process.env.JOB_UI_DATA_DIR):path.join(root,'ui_data');
@@ -58,7 +62,7 @@ export function classifyKnowledgeRow(row,{classifiers=[]}={}){
     skills,tasks:[],domains:[],salary_midpoint_k:salary?salary.midpoint/1000:null,
     salary_basis:salary?.basis||'无有效月薪',salary_period:salary?.original_period||'',salary_conversion_days:salary?.conversion_days??null,
     city:cityName(row.city),experience:String(row.experience||'未明确'),education:String(row.education||'未明确'),
-    company_size:row.company_size||'未明确',employment_type:normalizeEmploymentType(row.employment_type),
+    company_size:row.company_size||'未明确',experience_raw:row.experience_raw??row.experience??'',experience_group:experienceGroup(row.experience_raw??row.experience),employment_type_raw:row.employment_type_raw??row.employment_type??'',...normalizeEmployment(row),employment_type:normalizeEmployment(row).employment_tags.join('＋'),
     industry:row.industry||'未明确',label_source:'岗位专用TF-IDF＋逻辑回归（非人工复核）',
     role_evidence:{primary:titleFamilies,secondary:engineering.length&&technicalTitle?['智能体/大模型应用']:[],
       engineering:engineering.slice(0,3),preferred:sections.filter(s=>/优先|加分|了解|熟悉/.test(s.quote)).slice(0,3),
@@ -82,25 +86,27 @@ export function createKnowledgeStore(dataDir=defaultKnowledgeDir()){
     CREATE TABLE IF NOT EXISTS labels(label_id TEXT PRIMARY KEY,job_key TEXT NOT NULL,content_hash TEXT NOT NULL,state TEXT NOT NULL,data TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS labels_job_lookup ON labels(job_key,content_hash,state);
     CREATE TABLE IF NOT EXISTS analyses(analysis_id TEXT PRIMARY KEY,role TEXT,revision INTEGER,snapshot_uri TEXT,data TEXT NOT NULL,created_at TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS snapshots(snapshot_id TEXT PRIMARY KEY,revision INTEGER,task_id TEXT,rows_json TEXT NOT NULL,created_at TEXT NOT NULL);`);initializeIngestionAudit(db);return db;}
+    CREATE TABLE IF NOT EXISTS snapshots(snapshot_id TEXT PRIMARY KEY,revision INTEGER,task_id TEXT,rows_json TEXT NOT NULL,created_at TEXT NOT NULL);`);initializeIngestionAudit(db);ensureEmptyJdSchema(db);ensureJobDeletionSchema(db);return db;}
   function bump(db){db.exec("UPDATE metadata SET value=CAST(value AS INTEGER)+1 WHERE key='revision'");}
   function ingest(db,task,rows,source){
-    const upsert=db.prepare('INSERT INTO jobs VALUES(?,?,?,?,?,?,?) ON CONFLICT(job_key) DO UPDATE SET content_hash=excluded.content_hash,raw=excluded.raw,observation=excluded.observation,updated_at=excluded.updated_at');
+    const dedup=dedupEnabled(db),jobTable=dedup?'jd_source_jobs':'jobs',memberTable=dedup?'jd_source_memberships':'memberships';
+    const upsert=db.prepare(`INSERT INTO ${jobTable} VALUES(${dedup?'?,?,?,?,?,?,?,?':'?,?,?,?,?,?,?'}) ON CONFLICT(job_key) DO UPDATE SET content_hash=excluded.content_hash,raw=excluded.raw,observation=excluded.observation,updated_at=excluded.updated_at${dedup?',group_key=excluded.group_key':''}`);
     const version=db.prepare('INSERT OR IGNORE INTO job_versions VALUES(?,?,?,?)');
-    const membership=db.prepare('INSERT INTO memberships VALUES(?,?,?) ON CONFLICT(task_id,job_key) DO UPDATE SET source=excluded.source');
+    const membership=db.prepare(`INSERT INTO ${memberTable} VALUES(?,?,?) ON CONFLICT(task_id,job_key) DO UPDATE SET source=excluded.source WHERE source<>excluded.source`);
     let changed=0;const audit=beginIngestionAudit(db,task,rows.length);
     for(const input of rows){
       if(input.task_id&&input.task_id!==task.id)throw new Error('知识库拒绝其他任务的记录');
       let row=canonicalKnowledgeRow(input);if(!row){audit.reject(input,platformAliases[input.platform||input['平台']]);continue;}
-      const key=knowledgeJobKey(row),old=db.prepare('SELECT * FROM jobs WHERE job_key=?').get(key);
+      const key=knowledgeJobKey(row),old=db.prepare(`SELECT * FROM ${jobTable} WHERE job_key=?`).get(key);
+      if(isDeletedJob(db,key)||suppressDeletedEmptyJob(db,key,row))continue;
       if(old){const before=JSON.parse(old.raw),merged={...before};for(const [f,v]of Object.entries(row))if(v!=null&&String(v).trim())merged[f]=v;if(String(before.job_description||'').length>String(row.job_description||'').length)merged.job_description=before.job_description;row=merged;}
       const digest=hash(row),stamp=new Date().toISOString();
       audit.observe(key,row.platform,old?.content_hash,digest);
-      if(old?.content_hash!==digest){upsert.run(key,row.platform,row.job_id,digest,JSON.stringify(row),JSON.stringify(classifyKnowledgeRow(row)),stamp);version.run(key,digest,JSON.stringify(row),stamp);changed++;}
-      if(!db.prepare('SELECT 1 FROM memberships WHERE task_id=? AND job_key=?').get(task.id,key))changed++;
+      if(old?.content_hash!==digest){upsert.run(key,row.platform,row.job_id,digest,JSON.stringify(row),JSON.stringify(classifyKnowledgeRow(row)),stamp,...(dedup?[jdGroup(key,row)]:[]));version.run(key,digest,JSON.stringify(row),stamp);changed++;}
+      if(!db.prepare(`SELECT 1 FROM ${memberTable} WHERE task_id=? AND job_key=?`).get(task.id,key))changed++;
       membership.run(task.id,key,source);
     }
-    audit.finish();if(changed)bump(db);return changed;
+    flushJdDedup(db);audit.finish();if(changed)bump(db);return changed;
   }
   async function syncInternal(options={}){
     const tasks=options.tasks||await readJson(path.join(dataDir,'tasks.json'),[]);const errors=[];const db=await open();
@@ -149,7 +155,8 @@ export function createKnowledgeStore(dataDir=defaultKnowledgeDir()){
           const reviewed=await reviewState(labelTask.outputDir);db.exec('BEGIN IMMEDIATE');
           try{
             for(const label of reviewed.records){
-              const rows=label.knowledge_key?db.prepare('SELECT * FROM jobs WHERE job_key=? AND content_hash=?').all(label.knowledge_key,label.knowledge_hash):db.prepare('SELECT * FROM jobs WHERE job_id=?').all(String(label.job_id));
+              const table=dedupEnabled(db)?'jd_source_jobs':'jobs';
+              const rows=label.knowledge_key?db.prepare(`SELECT * FROM ${table} WHERE job_key=? AND content_hash=?`).all(label.knowledge_key,label.knowledge_hash):db.prepare(`SELECT * FROM ${table} WHERE job_id=?`).all(String(label.job_id));
               const matching=rows.filter(j=>{const raw=JSON.parse(j.raw);return raw.job_name===label.job_name&&String(raw.job_description||'').slice(0,6000)===String(label.job_description||'');});
               if(matching.length!==1)continue;const job=matching[0];
               const state=reviewed.decisions.get(labelKey(label))||(labelTask.platform==='rules'?'rule':'pending');
@@ -159,11 +166,12 @@ export function createKnowledgeStore(dataDir=defaultKnowledgeDir()){
           }catch(e){db.exec('ROLLBACK');throw e;}
         }catch(e){errors.push({label_task_id:labelTask.id,error:e.message});}
       }
-      lastSync=Date.now();return {...status(db),sync_errors:errors};
+      const cleanup=cleanupEmptyJd(db,{policy:readEmptyJdPolicy(dataDir),tasks,syncErrors:errors});
+      lastSync=Date.now();return {...status(db),sync_errors:errors,empty_jd_cleanup:cleanup};
     }finally{db.close();}
   }
-  function status(db){return {revision:Number(db.prepare("SELECT value FROM metadata WHERE key='revision'").get().value),rows:Number(db.prepare('SELECT COUNT(*) AS n FROM jobs WHERE job_key IN (SELECT m.job_key FROM memberships m JOIN tasks t ON t.task_id=m.task_id WHERE t.archived=0)').get().n),updated_at:new Date().toISOString(),storage:'sqlite',database:filename,
-    role_screening:roleScreeningStatus()};}
+  function status(db){const batch=db.prepare("SELECT value FROM metadata WHERE key='hadoop_active_batch'").get()?.value;return {revision:Number(db.prepare("SELECT value FROM metadata WHERE key='revision'").get().value),rows:Number(db.prepare('SELECT COUNT(*) AS n FROM jobs WHERE job_key IN (SELECT m.job_key FROM memberships m JOIN tasks t ON t.task_id=m.task_id WHERE t.archived=0)').get().n),updated_at:new Date().toISOString(),storage:'sqlite',database:filename,warehouse:batch?{engine:'hdfs-spark',activeBatch:batch,serving:'sqlite',mode:'single-machine-validation'}:null,
+    record_unit:dedupEnabled(db)?'distinct_exact_jd':'platform_job_id',role_screening:roleScreeningStatus()};}
   let lastSyncWarning='';
   async function ensure(){if(Date.now()-lastSync>15000){try{await sync({refresh:false});lastSyncWarning='';}catch(error){lastSyncWarning=storageError(error).message;
     // Queries can use already committed rows even if refreshing collectors fails.
@@ -200,6 +208,7 @@ export function createKnowledgeStore(dataDir=defaultKnowledgeDir()){
     const db=new DatabaseSync(filename,{readOnly:true});db.exec('PRAGMA busy_timeout=1000');return db;
   };
   return {filename,sync,termReview:createTermReviewMethods({open,openReadOnly,ensure,bump}),
+    async dedup(key,options){await ensureMetadata({synchronize:false});const db=await openReadOnly();try{return key?dedupSources(db,key,options):dedupStats(db);}finally{db.close();}},
     async status(options){await ensureMetadata(options);const db=new DatabaseSync(filename,{readOnly:true});try{return {...status(db),sync_warning:lastSyncWarning||null};}finally{db.close();}},
     async catalog(options){await ensureMetadata(options);const db=new DatabaseSync(filename,{readOnly:true});try{return db.prepare('SELECT t.task_id,t.label,COUNT(m.job_key) AS n FROM tasks t JOIN memberships m ON m.task_id=t.task_id WHERE t.archived=0 GROUP BY t.task_id ORDER BY t.label').all().map(t=>({path:`kb://task/${encodeURIComponent(t.task_id)}`,taskId:t.task_id,role:t.label,name:`${t.label} · 知识库 ${t.n} 条`,expectedRows:Number(t.n),size:0,format:'sqlite',resolution:'knowledge',canonical:true,syncWarning:lastSyncWarning||null}));}finally{db.close();}},
     async read(uri='kb://all',{synchronize=true}={}){await ensureMetadata({synchronize});const db=new DatabaseSync(filename,{readOnly:true});try{

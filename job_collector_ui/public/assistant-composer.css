@@ -1,0 +1,67 @@
+.career-app #assistantForm.assistant-composer{--composer-ink:var(--cw-ink,var(--ink));--composer-muted:var(--cw-muted,var(--muted));--composer-line:var(--cw-line,var(--line));--composer-surface:var(--soft);--composer-accent:var(--teal);border:1px solid var(--composer-line);border-radius:28px;padding:18px 18px 12px;background:var(--paper);box-shadow:var(--shadow);transition:border-color .15s,box-shadow .15s}
+.career-app #assistantForm.assistant-composer:focus-within{border-color:var(--brand-line);box-shadow:0 0 0 3px var(--teal-soft)}
+.career-app #assistantForm.assistant-composer>textarea{font-size:16px;line-height:1.65;padding:6px 2px;margin:0 0 12px;color:var(--composer-ink);min-height:70px}
+.career-app #assistantForm textarea::placeholder{color:var(--composer-muted)}
+.career-app #assistantForm .assistant-composer-footer{align-items:center;gap:12px}
+.career-app #assistantForm .assistant-send-tools{min-width:0;gap:14px;align-items:center}
+.career-app #assistantForm .assistant-model-badge{display:block;font-size:13px;color:var(--composer-muted);border:0;padding:0;max-width:230px}
+.career-app #assistantForm #assistantAttach{width:44px;height:44px;padding:10px;background:transparent;border:0;border-radius:50%;color:var(--composer-ink);display:grid;place-items:center}
+.career-app #assistantForm #assistantAttach:hover{background:var(--surface-hover)}
+.career-app #assistantForm svg{width:24px;height:24px;flex-shrink:0}
+.career-app #assistantForm #assistantSubmit,.career-app #assistantForm #assistantStop{width:44px;height:44px;min-width:44px;min-height:44px;padding:10px;border:0;border-radius:50%;background:var(--composer-accent);color:var(--paper);display:grid;place-items:center;box-shadow:none}
+.career-app #assistantForm #assistantSubmit[hidden],.career-app #assistantForm #assistantStop[hidden]{display:none}
+.career-app #assistantForm #assistantSubmit:disabled{background:var(--surface-selected);color:var(--composer-muted);opacity:1;cursor:not-allowed}
+.career-app #assistantForm button:focus-visible{outline:2px solid var(--composer-accent);outline-offset:3px}
+.career-app #assistantAttachment{display:flex;align-items:stretch;justify-content:flex-start;flex-wrap:wrap;gap:14px;background:none;border:0;padding:8px 6px 4px;margin:0 0 12px;overflow:visible;color:var(--composer-ink)}
+.career-app #assistantAttachment.hidden{display:none}
+.career-app .assistant-file-card{position:relative;width:164px;max-width:100%;height:132px;border:1px solid var(--composer-line);border-radius:12px;background:var(--composer-surface);box-shadow:var(--shadow)}
+.career-app .assistant-file-preview{height:94px;display:grid;place-items:center;overflow:hidden;border-radius:11px 11px 0 0;color:var(--composer-muted)}
+.career-app #assistantForm .assistant-file-preview>svg{width:29px;height:29px}
+.career-app .assistant-file-preview img{width:100%;height:100%;object-fit:cover;object-position:top}
+.career-app .assistant-file-caption{height:36px;display:flex;align-items:center;gap:7px;padding:0 10px;background:var(--paper);border-top:1px solid var(--composer-line);border-radius:0 0 11px 11px;font-size:13px}
+.career-app .assistant-file-caption>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.career-app .assistant-file-type{font-size:10px;color:var(--composer-accent);font-weight:650;flex:none}
+.career-app #assistantForm .assistant-attachment-remove{position:absolute;right:-10px;top:-10px;width:32px;height:32px;min-width:32px;padding:0;border:3px solid var(--paper);background:var(--surface-selected);color:var(--composer-ink);border-radius:50%;font-size:20px;line-height:1;display:grid;place-items:center;cursor:pointer}
+.career-app #assistantForm .assistant-attachment-remove:after{content:"";position:absolute;inset:-7px}
+.career-app #assistantNotice:empty{margin:0}
+.career-app .assistant-file-reading{display:flex;align-items:center;gap:10px;min-height:60px;max-width:100%;font-size:13px;color:var(--composer-muted);overflow-wrap:anywhere}
+.career-app .assistant-upload-spinner{width:18px;height:18px;flex:none;border:2px solid var(--brand-line);border-top-color:var(--composer-accent);border-radius:50%;animation:assistant-upload-spin .8s linear infinite}
+@keyframes assistant-upload-spin{to{transform:rotate(360deg)}}
+@media(max-width:600px){.career-app #assistantForm.assistant-composer{width:calc(100% - 24px);border-radius:24px;padding:14px 14px 10px}.career-app #assistantForm .assistant-model-badge{max-width:180px;font-size:12px}.career-app .assistant-file-card{width:142px;height:122px}.career-app .assistant-file-preview{height:84px}.career-app #assistantAttachment{gap:12px}}
+@media(prefers-reduced-motion:reduce){.career-app #assistantForm.assistant-composer{transition:none}.career-app .assistant-upload-spinner{animation:none}}
+
+.career-app #assistantForm #assistantSubmit:not(:disabled):hover,.career-app #assistantForm #assistantStop:hover{background:var(--teal-dark)}
+.career-app #assistantForm .assistant-attachment-remove:not(:disabled):hover{background:var(--brand-line)}
+.career-app #assistantForm .assistant-attachment-remove:disabled{color:var(--composer-muted);cursor:default}
+
+.career-app .assistant-message-user{background:transparent;padding:0;max-width:88%;border-radius:0}
+.career-app .assistant-message-user>.assistant-message-text{background:var(--teal-soft);padding:16px 20px;border-radius:22px;overflow-wrap:anywhere}
+.career-app .assistant-message-user>.assistant-message-actions{margin-top:8px;gap:8px;justify-content:flex-end;transition:opacity .15s ease}
+.career-app .assistant-message-user>.assistant-message-actions .assistant-message-action{width:32px;height:32px;min-height:32px;padding:8px;justify-content:center;border-radius:8px;transition:opacity .15s ease,background-color .15s ease}
+.career-app .assistant-message-user>.assistant-message-actions .assistant-message-action>span{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(hover:hover) and (pointer:fine){
+  .career-app .assistant-message-user:not(:hover):not(:focus-within)>.assistant-message-actions{opacity:0;pointer-events:none}
+}
+/* Keep the editor surface intact: sent-message styles must not strip its
+   background, width or rounding. The textarea itself has no separate frame. */
+.career-app .assistant-message-user.assistant-message-editing{width:100%;max-width:100%;padding:18px 20px 14px;border:1px solid var(--line);border-radius:22px;background:var(--teal-soft);box-shadow:none}
+.career-app .assistant-message-user.assistant-message-editing:focus-within{outline:none;border-color:var(--brand-line);box-shadow:0 0 0 2px var(--teal-soft)}
+.career-app .assistant-message-editor{display:grid;gap:12px;padding:0;border:0;background:transparent;box-shadow:none}
+.career-app .assistant-message-editor[hidden]{display:none}
+.career-app .assistant-message-editor textarea,.career-app .assistant-message-editor textarea:focus{width:100%;padding:0;border:0;outline:0;border-radius:0;background:transparent;box-shadow:none;color:var(--ink);font-size:16px;line-height:1.7;overflow-y:auto;scrollbar-width:thin}
+.career-app .assistant-message-edit-footer{gap:12px;align-items:center}
+.career-app .assistant-message-edit-actions{flex-shrink:0;gap:8px}
+.career-app .assistant-message-edit-actions button{min-height:36px;min-width:56px;padding:7px 14px;border-radius:12px;box-shadow:none}
+.career-app .assistant-message-edit-actions .secondary{background:var(--paper);border:1px solid var(--line);color:var(--ink)}
+@media(hover:none),(pointer:coarse){.career-app .assistant-message-user>.assistant-message-actions .assistant-message-action{width:44px;height:44px;min-height:44px}}
+@media(max-width:600px){.career-app .assistant-message-user.assistant-message-editing{padding:16px;border-radius:18px}.career-app .assistant-message-edit-actions button{min-height:44px}}
+@media(prefers-reduced-motion:reduce){.career-app .assistant-message-user>.assistant-message-actions,.career-app .assistant-message-user>.assistant-message-actions .assistant-message-action{transition:none}}
+.career-app .assistant-message-time{font-size:12px;color:var(--muted);margin-right:4px;font-variant-numeric:tabular-nums}
+.career-app .assistant-sent-attachments{display:flex;justify-content:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.career-app .assistant-sent-file{margin:0;width:132px;max-width:100%;height:132px;overflow:hidden;background:var(--soft);border:1px solid var(--line);border-radius:14px;display:flex;flex-direction:column}
+.career-app .assistant-sent-file img{width:100%;height:100px;object-fit:contain;background:var(--paper)}
+.career-app .assistant-sent-file-icon{height:100px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--teal)}
+.career-app .assistant-sent-file-icon svg{width:30px;height:30px}
+.career-app .assistant-sent-file-icon span{font-size:12px;font-weight:600}
+.career-app .assistant-sent-file figcaption{height:31px;line-height:30px;padding:0 10px;border-top:1px solid var(--line);font-size:12px;color:var(--ink);background:var(--paper);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:600px){.career-app .assistant-message-user{max-width:96%}.career-app .assistant-message-user>.assistant-message-text{padding:12px 16px;border-radius:18px}.career-app .assistant-sent-file{width:112px;height:120px}.career-app .assistant-sent-file img,.career-app .assistant-sent-file-icon{height:88px}}

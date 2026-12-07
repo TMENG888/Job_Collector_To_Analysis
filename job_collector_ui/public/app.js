@@ -2,23 +2,23 @@ import {createInsightSnapshotLoader} from './insight-snapshot-client.js?v=202611
 import {confirmAction} from './confirmation-dialog.js?v=20261112-clear-prompts';
 import {installCollectionKeywords} from './collection-keywords.js?v=20261118-usage-only';
 import {provinceName} from './insight-groups.js?v=20261111-province-ranking';
-import { patchHtml, updateLog } from './dom-updates.js';
+import { patchHtml, updateLog } from './dom-updates.js?v=20261130-disclosures';
 import {renderInsightWorkspace,provinceTooltipDetails} from './insight-dashboard.js?v=20261113-version-bound-top50';
 import {installWordCloudInteractions} from './insight-wordcloud.js';
-import {loadJobAssistant} from './job-assistant.js?v=20261118-usage-only';
+import {loadJobAssistant} from './job-assistant.js?v=20261205-source-summary';
 installWordCloudInteractions();
 import {mergeLiveProgress, collectionProgress,collectionStatusLabel,collectionTaskSummary} from './collection-progress.js?v=20261026-statistics';
-import {renderCollectionDashboard} from './collection-dashboard.js?v=20261118-login-actions';
+import {renderCollectionDashboard} from './collection-dashboard.js?v=20261207-page-batch';
 import {formatCollectionFlowLog} from './collection-flow-log.js?v=20261026-statistics';
-import {renderInterviewPanel,installInterviewTools} from './interview-tools.js?v=20261118-usage-only';
+import {renderInterviewPanel,installInterviewTools} from './interview-tools.js?v=20261124-no-labeling';
 import { fetchJsonWithTimeout } from './http-client.js?v=20261118-usage-only';
 import {installInsightClassifier} from './insight-classifier.js?v=20261118-usage-only';
 import {installInsightTrainingQueue} from './insight-training-queue.js?v=20261118-usage-only';
 import {installInsightDiscovery} from './insight-discovery.js?v=20261118-usage-only';
 import {insightReportContext,classifierSnapshotIdentity,reportMatchesClassifier} from './insight-classifier-state.js?v=20261113-version-bound';
 import {installSemanticCloud} from './insight-semantic.js?v=20261118-usage-only';
-import {loadResumeMatching} from './resume-matching.js?v=20261118-usage-only';
-import {loadSourceWorkflow as loadSourceData} from './source-workflow.js?v=20261119-pipeline';
+import {loadResumeMatching} from './resume-matching.js?v=20261204-skills-eligibility';
+import {loadSourceWorkflow as loadSourceData} from './source-workflow.js?v=20261120-auto-processing';
 const state = { tasks: [], tasksLoaded:false,tasksError:'',selectedId: null, insight: null, insightRenderKey: null, insightFormInitialized: false, view: 'tasks', timer: null, logTimer: null };
 const normalizedLocalPath = (value) => String(value || '').trim().replaceAll('/', '\\').toLowerCase();
 const $ = (selector) => document.querySelector(selector);
@@ -105,7 +105,7 @@ function renderTaskLoadState(){
   $('#taskList').setAttribute('aria-busy',String(!!state.tasksLoading));
   if(!state.tasksLoaded){
     patchHtml($('#taskList'),`<div class="empty-list">${state.tasksError?'暂未读取到任务，请点击重试':'正在读取任务列表…'}</div>`);
-    if(state.view==='tasks')patchHtml($('#detail'),`<div class="empty-state"><h2>${state.tasksError?'任务列表暂不可用':'正在加载采集任务'}</h2><p>${state.tasksError?'请点击左侧重试；本次未能读取列表，不代表任务或数据已删除。':'任务读取完成后，将显示采集进度与渠道状态。'}</p></div>`);
+    if((state.view==='tasks'||state.panelView==='tasks'))patchHtml($('#detail'),`<div class="empty-state"><h2>${state.tasksError?'任务列表暂不可用':'正在加载采集任务'}</h2><p>${state.tasksError?'请点击左侧重试；本次未能读取列表，不代表任务或数据已删除。':'任务读取完成后，将显示采集进度与渠道状态。'}</p></div>`);
   }
 }
 
@@ -119,31 +119,36 @@ function renderDetail() {
   if ($('#detail').dataset.taskId !== task.id) { $('#detail').replaceChildren(); $('#detail').dataset.taskId = task.id; }
   const isRunning = ['running', 'stopping'].includes(task.status);
   const taskMessage = collectionTaskSummary(task);
-  const chips = [...task.platforms.filter(key=>key!=='liepin').map((key) => platformLabel[key]), ...task.cities.slice(0, 5), task.pace === 'safe' ? '稳健节奏' : task.pace === 'fast' ? '较快节奏' : '均衡节奏'];
+  const channels=task.platforms.filter(key=>key!=='liepin');
+  const pace=task.pace === 'safe' ? '稳健' : task.pace === 'fast' ? '较快' : '均衡';
   patchHtml($('#detail'), `
     <div class="detail-head">
       <div class="detail-title"><div><h2>${escapeHtml(task.label)}</h2><p>${escapeHtml(taskMessage)}</p></div><span class="badge ${task.status}">${escapeHtml(collectionStatusLabel(task))}</span></div>
+      <p class="collection-scope-summary">${channels.length} 个渠道 · ${task.cities.length} 个城市 · ${pace}节奏</p>
       <div class="detail-actions">
         ${task.browserSession?.verification_status==='waiting_human'?'<button class="primary" data-action="confirm-verification">已人工验证，继续当前会话</button>':''}
-        <button class="primary" data-action="all" ${isRunning ? 'disabled' : ''}>${isRunning?'采集中':task.metrics.candidates?'▶ 断点续采全部平台':'▶ 开始采集全部平台'}</button>
+        <button class="primary" data-action="all" ${isRunning ? 'hidden disabled' : ''}>${task.metrics.candidates?'断点续采全部平台':'开始采集全部平台'}</button>
         <button class="ghost" data-action="export-latest" ${task.latestExport?.status==='running'?'disabled':''} title="可选下载；洞察和助手直接读知识库，不需要文件中转">${task.latestExport?.status==='running'?'数据下载准备中…':'下载数据（可选）'}</button>
-        <button class="danger" data-action="pause" ${!isRunning || task.status === 'stopping' ? 'disabled' : ''}>暂停</button>
+        <button class="secondary" data-action="pause" ${!isRunning?'hidden':''} ${task.status === 'stopping' ? 'disabled' : ''}>${task.status==='stopping'?'正在暂停…':'暂停采集'}</button>
         <button class="ghost" data-action="open">打开文件夹</button>
         <button class="secondary" data-action="insights">用于岗位洞察</button>
       </div>
     </div>
     <div class="detail-body">
+      ${renderCollectionDashboard(task,{number,escapeHtml})}
+      <section class="collection-section" id="collection-scope-${escapeHtml(task.id)}"><header class="collection-section-heading"><h3>采集范围与配置</h3><span>${task.cities.length} 个城市</span></header>
+      <dl class="collection-config-list"><div><dt>关键词</dt><dd>${escapeHtml((task.keywords||[]).join('、'))}</dd></div><div><dt>城市</dt><dd>${escapeHtml(task.cities.join('、'))}</dd></div><div><dt>渠道</dt><dd>${escapeHtml(channels.map(key=>platformLabel[key]||key).join('、'))}</dd></div><div><dt>节奏</dt><dd>${pace}</dd></div></dl>
       ${task.browserSession?`<p>登录状态：${escapeHtml(authLabels[task.browserSession.login_status]||'未确认')} · 验证状态：${escapeHtml(verificationLabels[task.browserSession.verification_status]||'未检查')}</p>`:''}
       ${task.hybridCollection?.results?.length?`<p role="status">本轮取数方式：${task.hybridCollection.results.map(row=>escapeHtml((platformLabel[row.platform]||row.platform)+'：'+(row.transport==='browser_dom'?'页面 RPA':row.transport==='http'?'HTTP':'暂停')+(row.reason?' · '+row.reason:''))).join('；')}</p>`:''}
       ${task.pausedPlatforms?.filter(item=>item.key!=='liepin').length?'<p role="status">暂停渠道（数据与断点保留）：'+task.pausedPlatforms.filter(item=>item.key!=='liepin').map(item=>escapeHtml((platformLabel[item.key]||item.key)+'：'+item.reason)).join('；')+'</p>':''}
-      ${renderCollectionDashboard(task,{number,escapeHtml})}
-      ${renderInterviewPanel(task,{number,escapeHtml})}
+      </section>
+      <section class="collection-section" id="collection-interviews-${escapeHtml(task.id)}" aria-label="面经采集">${renderInterviewPanel(task,{number,escapeHtml})}</section>
       ${task.latestExport?`<p class="latest-export-status">最新导出：${escapeHtml(task.latestExport.status==='running'?'正在处理':task.latestExport.status==='failed'?'失败':task.latestExport.status==='partial'?'CSV已更新，Excel未更新':'CSV／Excel已更新')} ${task.latestExport.rows?number(task.latestExport.rows)+' 条':''} ${escapeHtml(task.latestExport.updatedAt?new Date(task.latestExport.updatedAt).toLocaleString('zh-CN'):'')} ${escapeHtml(task.latestExport.warning||task.latestExport.error||'')}</p>`:''}
-      <div class="task-config">${chips.filter(Boolean).map((chip) => `<span class="chip">${escapeHtml(chip)}</span>`).join('')}</div>
-      <div class="log-head"><h3>执行流程</h3><span>${isRunning ? '自动更新' : '最近事件'}</span></div>
+      <section class="collection-section" id="collection-log-${escapeHtml(task.id)}"><header class="collection-section-heading"><h3>运行日志</h3><span>${isRunning ? '自动更新' : '最近事件'}</span></header>
       <pre class="log" id="taskLog">正在读取流程…</pre>
       <div class="path"><span>输出</span><code title="${escapeHtml(task.outputDir)}">${escapeHtml(task.outputDir)}</code></div>
       ${task.legacyOutputDir ? `<div class="path"><span>历史目录（未自动混入）</span><code>${escapeHtml(task.legacyOutputDir)}</code></div>` : ''}
+      </section>
       <div class="detail-actions"><button class="ghost" data-action="archive" ${isRunning ? 'disabled' : ''}>从任务列表移除</button></div>
     </div>`);
   $('#detail').querySelectorAll('[data-action]').forEach((button) => {
@@ -162,11 +167,13 @@ function routePath(view = state.view) {
 }
 
 function syncRoute(replace = false) {
+  if(document.body.classList.contains('career-app')){if(location.pathname!=='/'||location.search!=='?view=assistant')history.replaceState({},'','/?view=assistant');return;}
   const route = routePath();
   if (location.pathname + location.search !== route) history[replace ? 'replaceState' : 'pushState']({}, '', route);
 }
 
 function restoreRoute() {
+  if(document.body.classList.contains('career-app')){const parts=location.pathname.split('/').filter(Boolean);switchView('assistant',{history:false});syncRoute(true);if(parts[0]==='tasks'&&parts[1])document.dispatchEvent(new CustomEvent('career-open-task',{detail:{id:decodeURIComponent(parts[1])}}));return;}
   const parts = location.pathname.split('/').filter(Boolean);
   const view = new URLSearchParams(location.search).get('view') === 'assistant' ? 'assistant' : parts[0]==='sources'?'quality':['tasks', 'insights','matching','quality'].includes(parts[0]) ? parts[0] : 'tasks';
   const id = parts[1] ? decodeURIComponent(parts[1]) : null;
@@ -175,6 +182,10 @@ function restoreRoute() {
 }
 
 function switchView(view, options = {}) {
+  if(document.body.classList.contains('career-app')&&view!=='assistant'){
+    if(view==='tasks')document.dispatchEvent(new CustomEvent('career-open-task',{detail:{id:state.selectedId}}));
+    else document.dispatchEvent(new CustomEvent('career-chat-prompt',{detail:{message:{insights:'生成岗位洞察报告',quality:'查看数据质量报告',matching:'查看人才画像'}[view]||''}}));return;
+  }
   state.view = view;
   document.body.dataset.view = view;
   document.body.classList.toggle('assistant-chat-page',view==='assistant');
@@ -214,10 +225,7 @@ function selectOptions(values = [], selected = '') {
 
 function renderInsightStatus() {
   $('#insightRoleSource').textContent = '';
-  const sourceInput=$('#insightForm input[name="inputFile"]').value;
-  const processedSource=state.processingSource?.inputFile===sourceInput?state.processingSource:null;
-  $('#insightTransferSource').innerHTML = processedSource?`清洗数据批次：${escapeHtml(processedSource.label)} · ${number(processedSource.rows)} 条 · ${escapeHtml(processedSource.finishedAt||'')} <button type="button" class="ghost" id="insightResetSource">切换全库</button>`:'';
-  $('#insightResetSource')?.addEventListener('click',()=>{state.processingSource=null;sessionStorage.removeItem('job-processing-input');$('#insightForm input[name="inputFile"]').value='kb://all';state.insightRenderKey=null;document.dispatchEvent(new Event('insight-workflow-refresh'));renderInsightStatus();void loadInsight(false);});
+  $('#insightTransferSource').textContent = '';
   const insight = state.insight || { status: 'empty', message: '尚未生成岗位市场洞察' };
   const status = $('#insightStatus');
   const report = insight.report;
@@ -358,14 +366,7 @@ function renderInsight() {
 }
 
 let insightClassifierIdentity=null,insightClassifierIdentityRole='';
-try{const saved=JSON.parse(sessionStorage.getItem('job-processing-input')||'null');if(/^kb:\/\/processed\/[a-f0-9-]{36}$/.test(saved?.inputFile||'')){state.processingSource=saved;$('#insightForm input[name="inputFile"]').value=saved.inputFile;}}catch{}
-document.addEventListener('source-processing-transfer',event=>{
-  const {inputFile,run}=event.detail||{};if(!/^kb:\/\/processed\/[a-f0-9-]{36}$/.test(inputFile||''))return;
-  state.processingSource={inputFile,rows:run.ready,finishedAt:new Date(run.finishedAt).toLocaleString('zh-CN'),label:[run.scope.taskId==='all'?'全部任务':state.tasks.find(t=>t.id===run.scope.taskId)?.label||run.scope.taskId,run.scope.platform==='all'?'全部平台':run.scope.platform,run.scope.q?'关键词：'+run.scope.q:''].filter(Boolean).join(' / ')};
-  sessionStorage.setItem('job-processing-input',JSON.stringify(state.processingSource));$('#insightForm input[name="inputFile"]').value=inputFile;
-  insightClassifierIdentity=null;insightClassifierIdentityRole='';state.insightRenderKey=null;state.insightHistoryVisible=false;
-  document.dispatchEvent(new Event('insight-workflow-refresh'));switchView('insights');toast('已接入清洗批次；请选择目标岗位，继续标注、筛选与分析');
-});
+sessionStorage.removeItem('job-processing-input');
 const currentInsightClassifier=()=>insightClassifierIdentityRole===($('#insightRole')?.value||'')?insightClassifierIdentity:null;
 const insightSnapshotLoader=createInsightSnapshotLoader({api,classifier:currentInsightClassifier,selection:()=>{
   const button=$('#runInsight'),role=$('#insightRole')?.value||'';
@@ -399,7 +400,7 @@ async function refresh(silent = true) {
     if(!Array.isArray(data.tasks))throw Error('后台返回的任务列表格式无效，请重试');
     state.tasks = data.tasks;
     state.tasksLoaded=true;
-    if(state.view==='tasks'){
+    if((state.view==='tasks'||state.panelView==='tasks')){
       if(!state.selectedId&&state.tasks.length)state.selectedId=state.tasks[0].id;
       syncRoute(true);render();
       if(state.selectedId&&!$('#taskLog')?._logLoaded)loadLog();
@@ -419,7 +420,7 @@ async function refresh(silent = true) {
         state.tasks = mergeLiveProgress(state.tasks,snapshot);
       } catch {}
     }
-    if (state.view !== 'tasks') return;
+    if ((state.view !== 'tasks'&&state.panelView!=='tasks')) return;
     if (!state.selectedId && state.tasks.length) state.selectedId = state.tasks[0].id;
     syncRoute(true);
     render();
@@ -431,11 +432,11 @@ async function refresh(silent = true) {
 async function loadLog() {
   const id = state.selectedId;
   const log = $('#taskLog');
-  if (state.view !== 'tasks' || !id || !log || log._logLoading) return;
+  if ((state.view !== 'tasks'&&state.panelView!=='tasks') || !id || !log || log._logLoading) return;
   log._logLoading = true;
   try {
     const data = await api(`/api/tasks/${encodeURIComponent(id)}/logs`);
-    if (state.view !== 'tasks' || id !== state.selectedId || log !== $('#taskLog')) return;
+    if ((state.view !== 'tasks'&&state.panelView!=='tasks') || id !== state.selectedId || log !== $('#taskLog')) return;
     updateLog(log, formatCollectionFlowLog(data.content)); log._logLoaded = true;
   } catch {}
   finally { log._logLoading = false; }
@@ -481,22 +482,23 @@ async function handleAction(task, action) {
       }finally{pendingVerifications.delete(key);controls.forEach((button,i)=>{if(button.isConnected){button.disabled=false;button.removeAttribute('aria-busy');button.textContent=labels[i];}});}
       return;
     }
-    const sessionAction=action.match(/^session-(open|login|verified|process|close|resume)-(shixiseng|iguopin|mohrss|job51|zhaopin|jobonline)$/);
+    const sessionAction=action.match(/^session-(open|login|verified|process|close|resume|pause)-(shixiseng|iguopin|mohrss|job51|zhaopin|jobonline)$/);
     if(sessionAction){
       const [,operation,platform]=sessionAction,key=task.id+':'+platform;
       if(pendingVerifications.has(key))return;
       pendingVerifications.add(key);
-      const controls=[...document.querySelectorAll('button.channel-verify-control,button.channel-verify-trigger')].filter(button=>button.dataset.action?.endsWith('-'+platform));
+      const controls=[...document.querySelectorAll('button.channel-verify-control,button.channel-verify-trigger')].filter(button=>button.dataset.action?.endsWith('-'+platform)&&button.closest('[data-task-id]')?.dataset.taskId===task.id);
       const labels=controls.map(button=>button.textContent);
-      controls.forEach(button=>{button.disabled=true;button.setAttribute('aria-busy','true');if(button.dataset.action===action)button.textContent=operation==='resume'?'启动中…':'处理中…';});
+      const wasDisabled=controls.map(button=>button.disabled);let refreshed=false;
+      controls.forEach(button=>{button.disabled=true;button.setAttribute('aria-busy','true');if(button.dataset.action===action)button.textContent=operation==='resume'?'启动中…':operation==='pause'?'正在暂停…':'处理中…';});
       try{
         let data;
-        if(operation==='resume')data=await api(`/api/tasks/${encodeURIComponent(task.id)}/channels/${platform}/resume`,{method:'POST',body:'{}',timeoutMs:60000});
+        if(operation==='resume'||operation==='pause')data=await api(`/api/tasks/${encodeURIComponent(task.id)}/channels/${platform}/${operation}`,{method:'POST',body:'{}',timeoutMs:60000});
         else if(operation==='close')data=await api(`/api/tasks/${encodeURIComponent(task.id)}/channels/${platform}/session/close`,{method:'POST',body:'{}',timeoutMs:60000});
         else if(operation==='open')data=await api(`/api/tasks/${encodeURIComponent(task.id)}/channels/${platform}/session/open`,{method:'POST',body:'{}',timeoutMs:90000});
         else data=await api(`/api/tasks/${encodeURIComponent(task.id)}/channels/${platform}/session/mark`,{method:'POST',body:JSON.stringify({state:operation==='login'?'logged_in':'verified'}),timeoutMs:90000});
-        toast(data.message||'已处理');await refresh();
-      }finally{pendingVerifications.delete(key);controls.forEach((button,i)=>{if(button.isConnected){button.disabled=false;button.removeAttribute('aria-busy');button.textContent=labels[i];}});}
+        toast(data.message||'已处理');await refresh();refreshed=true;
+      }finally{pendingVerifications.delete(key);if(!refreshed)controls.forEach((button,i)=>{if(button.isConnected){button.disabled=wasDisabled[i];button.removeAttribute('aria-busy');button.textContent=labels[i];}});}
       return;
     }
     if(action==='export-latest'){
@@ -611,13 +613,22 @@ installInsightClassifier({api,toast});
 installInsightTrainingQueue({api,toast});
 installInsightDiscovery({api,toast});
 installSemanticCloud({api,toast});
+document.addEventListener('career-open-collection',event=>{
+  state.panelView='tasks';state.selectedId=event.detail.id||state.selectedId;
+  const view=$('#tasksView');view.classList.toggle('cw-task-focused',!!event.detail.id);event.detail.container.append(view);view.classList.remove('hidden');
+  void refresh(false);
+});
+document.addEventListener('career-result-dispose',()=>{if(state.panelView==='tasks'){const view=$('#tasksView');view.classList.add('hidden');document.querySelector('.shell>main').append(view);state.panelView=null;}});
+document.addEventListener('career-open-sources',event=>{state.panelView='quality';const view=$('#qualityView');event.detail.container.append(view);view.classList.remove('hidden');void loadSourceData({api,toast});});
+document.addEventListener('career-result-dispose',()=>{if(state.panelView==='quality'){const view=$('#qualityView');view.classList.add('hidden');document.querySelector('.shell>main').append(view);state.panelView=null;}});
+document.addEventListener('career-draw-provinces',event=>void drawProvinceMap(event.detail.provinces));
 restoreRoute();
 state.timer = setInterval(() => {
   if (document.hidden) return;
-  if (state.view === 'tasks'&&!state.tasksError) refresh(true);
+  if ((state.view === 'tasks'||state.panelView==='tasks')&&!state.tasksError) refresh(true);
   if (state.view === 'insights') loadInsight(true);
 }, 3000);
 state.logTimer = setInterval(() => {
   if (document.hidden) return;
-  if (state.view === 'tasks') loadLog();
+  if ((state.view === 'tasks'||state.panelView==='tasks')) loadLog();
 }, 2000);

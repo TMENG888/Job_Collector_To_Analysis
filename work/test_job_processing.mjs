@@ -9,14 +9,15 @@ import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
 import {normalizeJobFields,PROCESSING_HASH} from './job_processing_rules.mjs';
-import {queryProcessingRows,queryProcessingDetail,runJobProcessing} from './job_processing.mjs';
+import {queryProcessingRows,queryProcessingDetail,runJobProcessing,createJobProcessingService} from './job_processing.mjs';
 import {processingDirectory,readProcessingBatch} from './job_processing_cache.mjs';
 import {createKnowledgeStore} from './job_knowledge_store.mjs';
 import {createKnowledgeHandler} from './job_knowledge_http.mjs';
 import {readClassifierRows} from './insight-supervised.mjs';
 import {renderWorkflow,renderProcessingDetail} from '../job_collector_ui/public/source-workflow.js';
 import {createInsightSnapshotLoader} from '../job_collector_ui/public/insight-snapshot-client.js';
-const root='E:/Codex/temp/20261119-job-processing';await fs.mkdir(root,{recursive:true});
+import {insightSnapshotContext,insightSnapshotContextKey,reportMatchesContext} from './insight-report-snapshots.mjs';
+const root='E:/Codex/temp/20261120-auto-processing';await fs.mkdir(root,{recursive:true});
 const body='岗位职责：负责Python数据分析与自动化开发，维护SQL报表和数据处理流程，协作完成指标分析与质量核对。';
 async function fixture(){
   const base=await fs.mkdtemp(path.join(root,'case-')),tasks=[];
@@ -89,4 +90,65 @@ test('a processed batch reaches the actual insight analyzer with shared salary a
   await fs.writeFile(configFile,JSON.stringify({inputFile:snapshot.uri,displayInputFile:uri,role:'嵌入式开发',analysisMode:'full'}));
   await promisify(execFile)(process.execPath,[fileURLToPath(new URL('./analyze_job_market_sample.mjs',import.meta.url)),configFile,outputFile],{env:{...process.env,JOB_UI_DATA_DIR:f.base,TEMP:root,TMP:root},windowsHide:true,timeout:45000,maxBuffer:1000000});
   const report=JSON.parse(await fs.readFile(outputFile,'utf8'));assert.equal(report.total_rows,1);assert.equal(report.sample_rows,1);assert.equal(report.input_file,uri);assert.equal(report.cohort_observations[0].salary_midpoint_k,5.4375);assert.equal(report.cohort_observations[0].province,'广东');assert.equal(report.cohort_observations[0].processing_rules_hash,PROCESSING_HASH);
+});
+
+test('automatic background cleaning publishes without a page, deduplicates checks, and survives restart',async()=>{
+  const f=await fixture(),service=createJobProcessingService(f.base);service.startAutomatic({intervalMs:40});
+  try{
+    let published;for(let i=0;i<100;i++){published=service.published();if(published)break;await new Promise(resolve=>setTimeout(resolve,30));}
+    assert.equal(published.run.completed,3);assert.equal(published.run.ready,2);assert.equal(published.run.automatic,true);
+    await service.close();
+    const resumed=createJobProcessingService(f.base);
+    assert.equal(resumed.published().inputFile,published.inputFile);
+    const [first,second]=await Promise.all([resumed.check(),resumed.check()]);assert.equal(first.id,published.run.id);assert.equal(second.id,first.id);
+    const db=new DatabaseSync(f.database);db.exec("UPDATE metadata SET value=CAST(value AS INTEGER)+1 WHERE key='revision'");db.close();
+    assert.equal((await resumed.check()).id,first.id,'metadata changes alone must not rebuild cleaning batches');
+    const cache=new DatabaseSync(f.cacheFile);assert.equal(cache.prepare('SELECT count(*) n FROM runs').get().n,1);cache.close();
+    assert.equal((await readClassifierRows(f.base,resumed.published().inputFile,null)).total,2);await resumed.close();
+  }finally{await service.close();}
+});
+
+test('automatic processing updates only changed jobs, freezes old inputs, and handles archiving and rule changes',async()=>{
+  const f=await fixture(),service=createJobProcessingService(f.base);
+  try{
+    const first=await service.check();
+    const native=new DatabaseSync(path.join(f.tasks[0].outputDir,'统一采集数据.sqlite'));
+    const row=JSON.parse(native.prepare('SELECT data FROM jobs WHERE job_id=?').get('negotiable').data);
+    native.prepare('UPDATE jobs SET data=? WHERE job_id=?').run(JSON.stringify({...row,salary:'20-30K/月',job_description:body+'新增职责：建设数据治理系统与质量监控。'}),'negotiable');native.close();
+    const next=await service.check();assert.notEqual(next.id,first.id);assert.equal(next.completed,3);assert.equal(next.reused,2);
+    assert.equal(readProcessingBatch(f.base,next.id).rows.find(r=>r.job_id==='negotiable').knowledge_processing.fields.salary_midpoint_k,25);
+    assert.equal(readProcessingBatch(f.base,first.id).rows.find(r=>r.job_id==='negotiable').salary,'面议');
+    const query=await service.list({taskId:'b',stage:'ready'});assert.equal(query.total,1);assert.equal(service.published().run.id,next.id,'preview scope never changes full-library insight input');
+    const cached=new DatabaseSync(f.cacheFile);cached.prepare('UPDATE runs SET data=json_set(data,\'$.rulesHash\',\'obsolete\')').run();cached.close();assert.equal(service.published(),null);
+    const newRules=await service.check();assert.notEqual(newRules.id,next.id);assert.equal(newRules.reused,3);
+    await fs.writeFile(path.join(f.base,'tasks.json'),JSON.stringify(f.tasks.map(t=>({...t,archived:true}))));
+    const empty=await service.check();assert.equal(empty.total,0);assert.equal(service.published().run.ready,0,'empty scope must replace prior published jobs');
+  }finally{await service.close();}
+});
+
+test('automatic failures retain the last completed input and retry after recovery',async()=>{
+  const f=await fixture(),service=createJobProcessingService(f.base);
+  try{
+    const first=await service.check();await fs.writeFile(path.join(f.base,'tasks.json'),'invalid json');
+    await assert.rejects(service.check());assert.equal(service.published().run.id,first.id);
+    const state=await service.automaticStatus();assert.equal(state.run.status,'failed');assert.ok(state.error);
+    await fs.writeFile(path.join(f.base,'tasks.json'),JSON.stringify(f.tasks));
+    assert.equal((await service.check()).id,first.id);assert.equal((await service.automaticStatus()).error,'');
+  }finally{await service.close();}
+});
+
+test('cleaning rules version isolates report snapshots while batch updates keep the 20 percent growth identity',()=>{
+  const args={role:'测试工程',classifier:{version:'v1',artifact_sha256:'hash'},processingRulesHash:PROCESSING_HASH};
+  const context=insightSnapshotContext(args),same=insightSnapshotContext({...args}),changed=insightSnapshotContext({...args,processingRulesHash:'v2'});
+  assert.equal(insightSnapshotContextKey(context),insightSnapshotContextKey(same));assert.notEqual(insightSnapshotContextKey(context),insightSnapshotContextKey(changed));
+  const old={version:'job-market-insight-v13',input_file:'kb://all',role:'测试工程',analysis_mode:'full',role_classifier:{version:'v1',artifact_sha256:'hash'}};
+  assert.equal(reportMatchesContext(old,context),false,'raw legacy reports cannot masquerade as automatically cleaned reports');
+  assert.equal(reportMatchesContext({...old,analysis_snapshot:{contextKey:insightSnapshotContextKey(context)}},context),true);
+});
+
+test('source workflow has no manual cleaning or handoff actions and server starts background processing',async()=>{
+  const source=await fs.readFile(new URL('../job_collector_ui/public/source-workflow.js',import.meta.url),'utf8');
+  assert.ok(!source.includes('id="sourceRun"'));assert.ok(!source.includes('id="sourceToInsight"'));assert.ok(!source.includes('/processing/run'));assert.ok(!source.includes('/processing/transfer'));
+  assert.match(source,/sourceRunStatus/);
+  const server=await fs.readFile(new URL('../job_collector_ui/server.mjs',import.meta.url),'utf8');assert.match(server,/handleKnowledge.processing.startAutomatic\(\)/);assert.match(server,/createKnowledgeSnapshot\(dataDir,selected.dataInput\)/);
 });

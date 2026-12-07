@@ -1,12 +1,12 @@
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {normalizeSalary,normalizeEmploymentType} from './job_knowledge_schema.mjs';
+import {normalizeSalary,normalizeEmployment} from './job_knowledge_schema.mjs';
 import {provinceName,experienceGroup,educationGroup,companySizeGroup} from '../job_collector_ui/public/insight-groups.js';
 import {cityName} from '../job_collector_ui/public/insight-cohorts.js';
 
-export const PROCESSING_VERSION='job-processing-v1-20261119';
+export const PROCESSING_VERSION='job-processing-v2-20261126';
 // Invalidate derived caches when any shared rule changes, including this module.
-export const PROCESSING_HASH=createHash('sha256').update(['./job_processing_rules.mjs','./job_knowledge_schema.mjs','./job_salary_parser.mjs','../job_collector_ui/public/insight-groups.js','../job_collector_ui/public/insight-cohorts.js'].map(file=>readFileSync(new URL(file,import.meta.url),'utf8')).join('\n')).digest('hex');
+export const PROCESSING_HASH=createHash('sha256').update(['./job_processing_rules.mjs','./job_knowledge_schema.mjs','./job_salary_parser.mjs','../job_collector_ui/public/insight-groups.js','../job_collector_ui/public/insight-cohorts.js','../job_collector_ui/public/job-dimensions.js'].map(file=>readFileSync(new URL(file,import.meta.url),'utf8')).join('\n')).digest('hex');
 export const plainJobText=value=>String(value??'').replace(/<[^>]*>/g,' ').replace(/&nbsp;|&#160;/g,' ').replace(/\s+/g,' ').trim();
 export function jobInputUsability(raw){
   const body=plainJobText(raw.job_description);
@@ -24,11 +24,12 @@ export function normalizeJobFields(raw){
   if(!salary)issues.push(/面议|保密|待定/.test(String(raw.salary||''))?'薪资面议/保密':'薪资未能转换为月薪');
   else if(!salaryUsable)issues.push('薪资超出图表统计范围');
   if(province==='未明确')issues.push('地区待核对');
-  const education=educationGroup(raw.education),experience=experienceGroup(raw.experience);
+  const education=educationGroup(raw.education),experience=experienceGroup(raw.experience_raw??raw.experience),employment=normalizeEmployment(raw);
+  issues.push(...employment.employment_issues);
   if(education==='未明确')issues.push('学历待核对');
   if(experience==='未明确')issues.push('经验待核对');
   return {version:PROCESSING_VERSION,rulesHash:PROCESSING_HASH,salary,
-    fields:{city:cityName(raw.city),province,education,experience,company_size:companySizeGroup(raw.company_size),employment_type:normalizeEmploymentType(raw.employment_type),
+    fields:{city:cityName(raw.city),province,education,experience,company_size:companySizeGroup(raw.company_size),experience_group:experience,experience_raw:raw.experience_raw??raw.experience??'',employment_type_raw:raw.employment_type_raw??raw.employment_type??'',employment_type:employment.employment_tags.join('＋'),...employment,
       salary_min:salary?.min??null,salary_max:salary?.max??null,salary_midpoint_k:salary?salary.midpoint/1000:null,salary_period:salary?.original_period||'',salary_basis:salary?.basis||'无可用月薪',salary_conversion_days:salary?.conversion_days??null},
     usability:{jobs:identity,body:bodyUsable,salary:salaryUsable,province:!['未明确','全国/地点不限','多省份','海外'].includes(province),input:identity&&bodyUsable},issues};
 }
@@ -40,7 +41,7 @@ export function jobProcessingChanges(raw,processed=normalizeJobFields(raw)){
     ['学历',raw.education,f.education,'沿用洞察学历分组；数字代码保留原值，未明确不视为不限'],
     ['经验',raw.experience,f.experience,'沿用洞察经验区间分组；未知不视为经验不限'],
     ['公司规模',raw.company_size,f.company_size,'沿用洞察规模分组'],
-    ['用工类型',raw.employment_type,f.employment_type,'实习、全职、兼职/临时；缺失为未明确'],
+    ['用工类型',raw.employment_type,f.employment_type,'明确用工标签并存；不由经验年限或计薪方式推断'],
     ['正文',String(raw.job_description||'').slice(0,500),plainJobText(raw.job_description).slice(0,500),'预览去HTML与多余空白；分类、标注仍使用原文以保留证据'],
   ].map(([field,before,after,basis])=>({field,before:before??'',after,basis}));
 }

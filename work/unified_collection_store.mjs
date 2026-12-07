@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {parseChannelCsv} from './public_channel_csv.mjs';
 import {writeAtomic,writeJsonAtomic} from './collector_storage.mjs';
 import {publishLatestCsv} from './latest_dataset.mjs';
+import {ensureNativeEmptyJdSchema,suppressDeletedEmptyNative} from './empty_jd_cleanup.mjs';
 import {ensureChannelHeartbeatSchema,recordChannelIngestion,meaningfulIngestionChange} from './collector_channel_heartbeat.mjs';
 
 const channels=['shixiseng','iguopin','mohrss','jobonline','job51','zhaopin','liepin','yupao','boss'];
@@ -37,6 +38,7 @@ export async function updateUnifiedDataset(task,{publishCsv=false}={}) {
   try {
     db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS jobs(platform TEXT, job_id TEXT, data TEXT NOT NULL, PRIMARY KEY(platform,job_id)); CREATE TABLE IF NOT EXISTS sources(file TEXT PRIMARY KEY, signature TEXT); CREATE TABLE IF NOT EXISTS metadata(task_id TEXT PRIMARY KEY);');
     const existing=db.prepare('SELECT task_id FROM metadata').get();
+    ensureNativeEmptyJdSchema(db);
     if(existing && existing.task_id!==task.id)throw new Error('数据库属于其他任务');
     db.prepare('INSERT OR IGNORE INTO metadata VALUES (?)').run(task.id);
     ensureChannelHeartbeatSchema(db);
@@ -61,6 +63,7 @@ export async function updateUnifiedDataset(task,{publishCsv=false}={}) {
         for(const raw of rows) {
           if(raw.task_id && raw.task_id!==task.id)throw new Error('记录混入其他任务');
           if(!raw.platform||!raw.job_id)continue;
+          if(suppressDeletedEmptyNative(db,raw))continue;
           const old=db.prepare('SELECT data FROM jobs WHERE platform=? AND job_id=?').get(String(raw.platform),String(raw.job_id));
           const previous=old?JSON.parse(old.data):{};
           const merged={...previous};

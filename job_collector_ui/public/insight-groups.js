@@ -1,3 +1,5 @@
+import {experienceGroup,experienceGroups,dimensionValues,matchesDimension} from './job-dimensions.js';
+export {experienceGroup,experienceGroups};
 const regions={
   北京:'北京',天津:'天津',上海:'上海',重庆:'重庆',
   河北:'石家庄 唐山 秦皇岛 邯郸 邢台 保定 张家口 承德 沧州 廊坊 衡水 雄安 雄安新区',
@@ -48,17 +50,8 @@ export function provinceName(row){
   }
   return '未明确';
 }
-export const experienceGroups=['在校/应届','1年以内','1-3年','3-5年','5-10年','10年以上','经验不限','未明确'];
+
 export const sizeGroups=['100人以下','100-499人','500-999人','1000-9999人','10000人及以上','未明确'];
-export function experienceGroup(value){
-  const raw=clean(value);if(/^(不限|经验不限|不限经验|无需经验|无经验要求|无工作经验|无经验)$/.test(raw))return '经验不限';
-  if(/应届|在校|学生|毕业生/.test(raw))return '在校/应届';
-  if(!/年/.test(raw))return '未明确';
-  const n=Number(raw.match(/\d+(?:\.\d+)?/)?.[0]);if(!Number.isFinite(n)||n>60)return '未明确';
-  if(/以下|以内|不足|少于/.test(raw))return n<=1?'1年以内':'未明确';
-  if(n<1)return '1年以内';
-  return n<3?'1-3年':n<5?'3-5年':n<10?'5-10年':'10年以上';
-}
 export function companySizeGroup(value){
   const raw=clean(value).replace(/,/g,'');if(!/人/.test(raw))return '未明确';
   let n=Number(raw.match(/\d+(?:\.\d+)?/)?.[0]);if(!Number.isFinite(n))return '未明确';
@@ -75,17 +68,18 @@ export function educationGroup(value){
 }
 export function insightConditionValue(row,field){
   if(field==='province')return provinceName(row);
-  if(field==='experience')return experienceGroup(row.experience);
+  if(field==='experience')return dimensionValues(row,field)[0];
+  if(field==='employment_type')return dimensionValues(row,field).join('＋');
   if(field==='company_size')return companySizeGroup(row.company_size);
   if(field==='education')return educationGroup(row.education);
   return clean(row[field])||'未明确';
 }
 export const insightFilterFields=['province','experience','education','company_size','employment_type'];
 export function filterInsightCohort(rows,profile,except=''){
-  return rows.filter(row=>insightFilterFields.every(field=>field===except||!profile[field]||insightConditionValue(row,field)===profile[field]));
+  return rows.filter(row=>insightFilterFields.every(field=>field===except||!profile[field]||(['experience','employment_type'].includes(field)?matchesDimension(row,field,profile[field]):(Array.isArray(profile[field])?profile[field]:[profile[field]]).includes(insightConditionValue(row,field)))));
 }
 export function insightFilterOptions(rows,profile,field){
-  const counts=new Map();for(const row of filterInsightCohort(rows,profile,field)){const value=insightConditionValue(row,field);counts.set(value,(counts.get(value)||0)+1);}
+  const counts=new Map();for(const row of filterInsightCohort(rows,profile,field)){for(const value of field==='employment_type'?dimensionValues(row,field):[insightConditionValue(row,field)])counts.set(value,(counts.get(value)||0)+1);}
   const order=field==='experience'?experienceGroups:field==='company_size'?sizeGroups:[];
   return [...counts].map(([value,count])=>({value,count})).sort((a,b)=>order.length?order.indexOf(a.value)-order.indexOf(b.value):a.value.localeCompare(b.value,'zh-CN'));
 }

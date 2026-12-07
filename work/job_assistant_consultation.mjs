@@ -229,8 +229,8 @@ export async function runCareerConsultation({index,message,state,getModel,fetche
         const supplements=evidenceIndex.jobs.filter(job=>job.evidence_tier==='本轮模型核验的原始JD样本');
         const sampleKeys=new Set(supplements.map(job=>job.key));
         evidenceIndex={...comparisonIndex,report:{...comparisonIndex.report,roles:[...new Set([...available,...scope.roles])]},jobs:[...comparisonIndex.jobs.filter(job=>!sampleKeys.has(job.key)),...supplements],tokenSets:new Map([...comparisonIndex.tokenSets||[],...evidenceIndex.tokenSets||[]])};
-        for(const stage of plan.stage_comparison?['internship','formal']:[/实习/.test(message)?'internship':'formal']){
-          const filters={...scope.filters,roles:comparisonRoles,career_stage:stage,employment_type:stage==='internship'?'实习':'全职'};
+        for(const stage of plan.stage_comparison?['internship','formal']:[scope.filters.employment_type?null:/实习/.test(message)?'internship':'formal']){
+          const filters={...scope.filters,roles:comparisonRoles,...(stage?{career_stage:stage,employment_type:stage==='internship'?'实习':stage==='campus'?'应届':'全职'}:{})};
           const result=await query('salary_benchmark',filters,stage);
           segments.push({stage,status:salaryStatus(result.salary_benchmark),text:result.message,sources:result.sources,salary_benchmark:result.salary_benchmark});
         }
@@ -264,10 +264,10 @@ export async function runCareerConsultation({index,message,state,getModel,fetche
     }
     if(part.kind==='salary'){
       const segments=[];
-      const stages=plan.stage_comparison?['internship','formal']:[/实习/.test(message)?'internship':'formal'];
+      const stages=plan.stage_comparison?['internship','formal']:[scope.filters.employment_type?null:/实习/.test(message)?'internship':'formal'];
       for(const stage of stages){
         try{
-          const filters={...scope.filters,career_stage:stage,employment_type:stage==='internship'?'实习':'全职'};
+          const filters={...scope.filters,...(stage?{career_stage:stage,employment_type:stage==='internship'?'实习':stage==='campus'?'应届':'全职'}:{})};
           let result=await query('salary_benchmark',filters,stage);
           if(!hasPublishedSalary(result.salary_benchmark)&&!rawAttempted&&candidateSearch){await ensureRawEvidence();result=await query('salary_benchmark',filters,stage);}
           const benchmark=result.salary_benchmark;

@@ -1,4 +1,5 @@
 import {assertCollectorResources} from '../collector_resources.mjs';
+import {channelRequest} from '../collection_channel_pause.mjs';
 import {ChannelError,evidence,guard,openContext,readCheckpoint,saveCheckpoint} from '../browser_channel_common.mjs';
 import {gotoWithRetries} from '../browser_navigation_retry.mjs';
 import {job51SessionPage,job51NextPageState,assertBusinessResponse,waitWebsiteClient} from '../website_session_api.mjs';
@@ -12,9 +13,12 @@ export function parse51Payload(body) {
   if(rawTotal==null||!Number.isSafeInteger(total)||total<0)throw new ChannelError('前程无忧接口缺失有效分页总数，已停止并保留断点','invalid_response');
   return {items:job.items,total};
 }
-export async function collect51Records(keyword,city,{checkpointPath,request={},maxPages=100,maxRows=Infinity,contextFactory=openContext,wait=sleep,paginationMode='website_next'}) {
+export async function collect51Records(keyword,city,{checkpointPath,request={},maxPages=100,maxRows=Infinity,contextFactory=openContext,wait=sleep,paginationMode='website_next',onProgress=async()=>{},checkProgress=()=>{}}) {
   const saved=await readCheckpoint(checkpointPath);
   if(saved.keyword!=null&&saved.keyword!==keyword||saved.city!=null&&(saved.city.name!==city.name||String(saved.city.code)!==String(city.code)))throw new ChannelError('前程无忧断点检索条件不匹配','TASK_OUTPUT_OWNERSHIP');
+  // Checkpoints written before incremental ingestion must also reach the DB,
+  // even when the website condition is already complete and requires no fetch.
+  if(saved.records?.length)await onProgress({records:saved.records,total:saved.total||0,replay:true});
   if(hasVerifiedSessionCompletion(saved,'job51'))return {records:saved.records||[],total:saved.total||0};
   const audit=sessionCompletionNeedsAudit(saved,'job51');
   const records=new Map((saved.records||[]).filter(r=>r.jobId).map(r=>[String(r.jobId),r]));
@@ -27,14 +31,18 @@ export async function collect51Records(keyword,city,{checkpointPath,request={},m
   try {
     if(audit)console.log(`[断点复核] 前程无忧 ${keyword}/${city.name} 的旧完成标记缺少分页证据；仅复检该条件，保留${records.size}条记录`);
     if(records.size>=limit){await save();return {records:[...records.values()],total}}
-    context=await contextFactory('job51');page=await context.newPage();
-    await gotoWithRetries(page,'https://we.51job.com/pc/search?jobArea='+encodeURIComponent(city.code)+'&keyword='+encodeURIComponent(keyword)+'&searchType=2',{waitUntil:'domcontentloaded',timeout:30000,attempts:3});
-    await guard(page);
-    await waitWebsiteClient(page,'job51');
+    await channelRequest(async()=>{
+      context=await contextFactory('job51');page=await context.newPage();
+      await gotoWithRetries(page,'https://we.51job.com/pc/search?jobArea='+encodeURIComponent(city.code)+'&keyword='+encodeURIComponent(keyword)+'&searchType=2',{waitUntil:'domcontentloaded',timeout:30000,attempts:3});
+      await guard(page);
+      await waitWebsiteClient(page,'job51');
+    });
     for(;pageNo<=Math.max(1,Number(maxPages)||1)&&records.size<limit;){
+      checkProgress();
       if(pageNo%5===0&&contextFactory===openContext)await assertCollectorResources();
       await wait(Math.max(1200,request.minimumIntervalMs||0));
-      const parsed=parse51Payload(await job51SessionPage(page,pageNo,{method:paginationMode==='website_next'&&lastRequestedPage>0&&lastRequestedPage===pageNo-1?'next':'client'}));total=parsed.total;lastRequestedPage=pageNo;
+      checkProgress();
+      const parsed=parse51Payload(await channelRequest(()=>job51SessionPage(page,pageNo,{method:paginationMode==='website_next'&&lastRequestedPage>0&&lastRequestedPage===pageNo-1?'next':'client'})));total=parsed.total;lastRequestedPage=pageNo;
       if(parsed.items.some(row=>!row?.jobId||!String(row.jobName||'').trim())||total===0&&parsed.items.length)throw new ChannelError('前程无忧岗位标识、标题或总数与列表不一致','invalid_response');
       if(!parsed.items.length){
         if(total>0||records.size>0)throw new ChannelError('前程无忧空页缺少可靠末页证据，保留当前页待复检','pagination_stalled');
@@ -45,10 +53,16 @@ export async function collect51Records(keyword,city,{checkpointPath,request={},m
       if(pages.some(p=>p.page!==pageNo&&p.signature===digest))throw new ChannelError('前程无忧不同页返回相同岗位，保留当前页，不认定采完','pagination_stalled');
       const signature=JSON.stringify(parsed.items.map(x=>String(x.jobId)));if(signature!==pageSignature)nextCardIndex=0;pageSignature=signature;
       pagination={version:paginationVersion,platform:'job51',keyword,cityCode:String(city.code),page:pageNo,received:parsed.items.length,total,rows:records.size,consumedAll:false,reason:'in_progress',pages};
+      const pageRows=[];
       for(let i=nextCardIndex;i<parsed.items.length&&records.size<limit;i++){
         const row=parsed.items[i];if(row.jobId&&row.jobName)records.set(String(row.jobId),{...row,acquisition_mode:'browser_session_api',access_level:'本地会话接口完整列表字段与岗位描述'});
-        nextCardIndex=i+1;pagination.rows=records.size;await save();
+        pageRows.push(records.get(String(row.jobId)));
+        nextCardIndex=i+1;pagination.rows=records.size;
       }
+      // Save the fetched page before advancing its cursor. The durable sink
+      // stages normalized rows without waiting for a database transaction.
+      await save();
+      await onProgress({records:pageRows,total,pageNo,replay:false});
       console.log('job51 '+keyword+'/'+city.name+': 接口第'+pageNo+'页，'+records.size+'条');
       if(nextCardIndex<parsed.items.length)break;
       const prior=pages.findIndex(p=>p.page===pageNo),observed={page:pageNo,received:parsed.items.length,signature:digest};

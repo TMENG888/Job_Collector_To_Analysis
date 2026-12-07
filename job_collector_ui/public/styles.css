@@ -777,8 +777,13 @@ body.assistant-chat-page .sidebar-note > div { display:none; }
 @media(max-width:600px) { .assistant-collection-task,.assistant-collection-action {padding:14px;} .assistant-collection-action dl {grid-template-columns:68px minmax(0,1fr);} }
 
 /* Live observable execution; retains the assistant's muted green palette. */
-.assistant-live-run { margin:4px 0 18px; padding:12px 15px; border:1px solid #dce8e3; border-radius:12px; background:#f7faf8; }
-.assistant-live-run>summary { display:flex; align-items:center; gap:10px; list-style:none; }
+.assistant-live-run { margin:4px 0 18px; padding:0; border:0; border-bottom:1px solid #e5ede8; background:transparent; }
+.assistant-live-run>summary { display:flex; align-items:center; gap:10px; list-style:none; min-height:44px; cursor:pointer; color:#527165; font-size:14px; }
+.assistant-live-run>summary:focus-visible { outline:2px solid #267969; outline-offset:3px; border-radius:6px; }
+.assistant-live-run>summary::after { content:'⌄'; transition:transform .15s; }
+.assistant-live-run[open]>summary::after { transform:rotate(180deg); }
+.assistant-progress-detail { margin:6px 0 0; font-size:13px; color:#527165; }
+.assistant-live-run[open] { padding-bottom:14px; }
 .assistant-live-run>summary::-webkit-details-marker { display:none; }
 .assistant-live-run>summary::before { content:''; flex:0 0 11px; width:11px; height:11px; border:2px solid #b9d9ce; border-top-color:#2b806d; border-radius:50%; animation:assistant-spin .9s linear infinite; }
 .assistant-live-run>summary small { margin-left:auto; font-size:11px; color:#7b9289; white-space:nowrap; }

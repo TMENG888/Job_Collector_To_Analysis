@@ -9,7 +9,7 @@ let result=await extractResumeAttachment(encoded('示例简历.txt','简历：\n
 assert.match(result.text,/Python/);assert.equal(result.format,'txt');
 assert.match(resumeMessage(result.text),/专业技能/);assert.ok(resumeMessage('教育背景：本科\n项目经历：Python应用'));
 assert.equal(resumeMessage('简历适合哪些岗位？'),null);assert.ok(resumeMessage('我会Python，熟悉RAG'));
-await assert.rejects(extractResumeAttachment(encoded('bad.png','anything')),/支持/);
+await assert.rejects(extractResumeAttachment(encoded('bad.png','anything')),/图片内容无法识别/);
 await assert.rejects(extractResumeAttachment({filename:'test.txt',base64:'invalid'}),/无效/);
 await assert.rejects(extractResumeAttachment(encoded('empty.txt','   ')),/未读取/);
 const zip=new JSZip();zip.file('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>专业技能：Python、RAG</w:t></w:r></w:p><w:p><w:r><w:t>项目经历：知识库问答</w:t></w:r></w:p></w:body></w:document>');

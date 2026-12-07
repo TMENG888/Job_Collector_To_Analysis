@@ -24,6 +24,7 @@ export function createMessageEditor(item,{text,hasAttachment=false,onSend,onCanc
     get value(){return input.value;},
     focus(){input.focus({preventScroll:true});input.setSelectionRange(input.value.length,input.value.length);},
     setBusy(value){busy=value;update();},
+    setSubmitted(value){form.hidden=value;item.classList.toggle('assistant-message-editing',!value);},
     showError(message){error.textContent=message;error.hidden=false;},
     destroy(){form.remove();item.classList.remove('assistant-message-editing');}
   };

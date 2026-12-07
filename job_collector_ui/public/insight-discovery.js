@@ -84,6 +84,7 @@ export function installInsightDiscovery({api,toast}){
     const button=event.target.closest('[data-discovery-use]');if(!button||button.disabled)return;
     const cluster=state?.run?.clusters?.find(c=>String(c.id)===button.dataset.discoveryUse),label=cluster?.interpretation;
     if(label?.status!=='coherent')return;
+    if(document.body.classList.contains('career-app')){dialog.close();document.dispatchEvent(new CustomEvent('career-chat-prompt',{detail:{message:`训练${label.name}分类器`}}));return;}
     const input=document.querySelector('[data-training-keywords]');if(!input||input.disabled)return;
     input.value=label.name;input.dispatchEvent(new Event('input',{bubbles:true}));
     const panel=document.querySelector('[data-training-panel]');if(panel)panel.open=true;
@@ -91,6 +92,7 @@ export function installInsightDiscovery({api,toast}){
   });
   document.addEventListener('insight-training-capability',()=>render());
   document.addEventListener('insight-workflow-refresh',()=>void refresh());
+  document.addEventListener('career-open-discovery',()=>{openResults();void refresh();});
   setInterval(()=>{if(!document.hidden&&(dialog.open||slot.getClientRects().length)&&!pending)void refresh();},5000);
   void refresh();
 }

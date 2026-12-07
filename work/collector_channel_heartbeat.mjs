@@ -3,6 +3,7 @@ import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {taskWriteContext} from './task_output_backup.mjs';
+import {withTaskDatabaseQueue,retryDatabaseLock} from './task_database_queue.mjs';
 import {channelErrorDiagnostic} from './channel_collection_diagnostics.mjs';
 
 export const nativeChannelNames={shixiseng:['实习僧'],iguopin:['国聘'],mohrss:['公共招聘网','中国公共招聘网'],jobonline:['就业在线'],job51:['前程无忧','51job'],zhaopin:['智联招聘','智联'],liepin:['猎聘'],nowcoder:['牛客','牛客网','nowcoder'],yupao:['鱼泡直聘','鱼泡'],boss:['BOSS直聘']};
@@ -31,6 +32,7 @@ export function readChannelHeartbeatRecords(db){
 async function recordActivity({outputDir,taskId,platform,runId,state,errorCode=null,at=new Date().toISOString()}){
   if(!Object.hasOwn(nativeChannelNames,platform))throw Error('渠道心跳平台无效');
   const file=path.join(outputDir,'统一采集数据.sqlite');await taskWriteContext(file);
+  return withTaskDatabaseQueue({id:taskId,outputDir},()=>retryDatabaseLock(async()=>{
   const owner=JSON.parse(await fs.readFile(path.join(outputDir,'任务归属.json'),'utf8'));
   if(!taskId||owner.task_id!==taskId)throw Error('渠道心跳任务归属不一致');
   const db=new DatabaseSync(file);
@@ -41,6 +43,7 @@ async function recordActivity({outputDir,taskId,platform,runId,state,errorCode=n
     if(state==='running')db.prepare('INSERT INTO channel_activity VALUES(?,?,?,?,?,?) ON CONFLICT(platform) DO UPDATE SET run_id=excluded.run_id,state=excluded.state,started_at=excluded.started_at,updated_at=excluded.updated_at,error_code=NULL').run(platform,runId,state,at,at,null);
     else db.prepare('UPDATE channel_activity SET state=?,updated_at=?,error_code=? WHERE platform=? AND run_id=?').run(state,at,errorCode,platform,runId);
   }finally{db.close();}
+  },{onRetry:({attempt,delayMs})=>console.warn(`[数据库锁重试] ${taskId}：渠道心跳第${attempt}次重试，等待${delayMs}毫秒`)}));
 }
 export async function withChannelHeartbeat(options,action){
   const runId=randomUUID(),context={...options,runId};await recordActivity({...context,state:'running'});

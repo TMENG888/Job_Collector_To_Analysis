@@ -71,7 +71,8 @@ def create_app(settings=None):
             chunks, size = [], 0
             async for chunk in request.stream():
                 size += len(chunk)
-                if size > 8 * 1024 * 1024:
+                limit = 14 * 1024 * 1024 if request.url.path == "/api/assistant/attachment" else 8 * 1024 * 1024
+                if size > limit:
                     return JSONResponse({"error": "请求体过大"}, 413)
                 chunks.append(chunk)
             request._body = b"".join(chunks)
@@ -190,7 +191,8 @@ def create_app(settings=None):
                 return JSONResponse({"error": "此操作已提交或结果待核，未重复执行；请刷新任务状态", "code": "OPERATION_PENDING"}, 409)
         upstream = None
         try:
-            upstream = await worker.client.send(worker.client.build_request(request.method, worker.url + path, content=data, headers=headers), stream=True)
+            timeout_options = {"timeout": 330} if request.url.path == "/api/assistant/chat" else {"timeout": 200} if request.url.path == "/api/assistant/attachment" else {}
+            upstream = await worker.client.send(worker.client.build_request(request.method, worker.url + path, content=data, headers=headers, **timeout_options), stream=True)
             output_headers = {k: v for k, v in upstream.headers.items() if k.lower() not in HOP_HEADERS}
             if command_key:
                 result = await upstream.aread()

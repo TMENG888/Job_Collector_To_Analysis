@@ -4,7 +4,19 @@ import {createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {PROCESSING_HASH} from './job_processing_rules.mjs';
 import {knowledgeDatabasePath} from './knowledge_storage.mjs';
-export const processingDirectory=dataDir=>path.join('E:/Codex/work/job-data-processing',createHash('sha256').update(path.resolve(dataDir)).digest('hex').slice(0,16));
+export function processingDirectory(dataDir){
+  let config;try{config=JSON.parse(fs.readFileSync(path.join(dataDir,'processing-storage.json'),'utf8'));}catch(error){if(error.code!=='ENOENT')throw Error('处理缓存存储配置不可读取');}
+  if(config){if(typeof config.directory!=='string'||!path.isAbsolute(config.directory)||!fs.existsSync(config.directory))throw Error('处理缓存目录不可用，请检查配置的数据盘；不会改用其他磁盘');return path.resolve(config.directory);}
+  return path.join('E:/Codex/work/job-data-processing',createHash('sha256').update(path.resolve(dataDir)).digest('hex').slice(0,16));
+}
+export function publishedProcessingBatch(dataDir){
+  const file=path.join(processingDirectory(dataDir),'processing.sqlite');
+  if(!fs.existsSync(file))return null;
+  const db=new DatabaseSync(file,{readOnly:true});
+  try{db.exec('PRAGMA busy_timeout=3000');if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runs'").get())return null;const row=db.prepare("SELECT data FROM runs WHERE json_extract(data,'$.automatic')=1 AND json_extract(data,'$.status')='completed' AND json_extract(data,'$.rulesHash')=? ORDER BY rowid DESC LIMIT 1").get(PROCESSING_HASH);
+    if(!row)return null;const run=JSON.parse(row.data);return {inputFile:`kb://processed/${run.id}`,run};
+  }finally{db.close();}
+}
 export function openProcessedCache(dataDir){
   const file=path.join(processingDirectory(dataDir),'processing.sqlite');
   if(!fs.existsSync(file))return {get:()=>null,close:()=>{}};

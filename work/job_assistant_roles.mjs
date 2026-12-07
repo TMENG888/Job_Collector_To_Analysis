@@ -3,7 +3,7 @@ import {roleFamilies} from './job_knowledge_schema.mjs';
 // Query aliases only. Admission/classifier rules remain unchanged.
 const aliases={
   '嵌入式开发':/嵌入式软件开发|单片机|固件|\bBSP\b/i,
-  '智能体/大模型应用':/\bLLM\b/i,
+  '智能体/大模型应用':/\bLLM\b|AI应用/i,
   'AI漫剧创作':/漫剧/i,
   '测试工程':/测试开发|自动化测试/i,
   '网络安全':/信息安全|渗透测试/i,

@@ -1,4 +1,6 @@
 import {parseCollectionIntent,collectionEditRequest,collectionRoleKey} from './job_assistant_collection_intent.mjs';
+import {collectionDraftView} from './collection_draft_edit.mjs';
+import {mentionedCollectionPlatforms} from './collection_platforms.mjs';
 
 const salesKeywords=['销售','销售工程师','销售代表','销售专员','客户经理','大客户经理','渠道销售','商务拓展','业务拓展','销售顾问','区域销售','电话销售','网络销售'];
 const relatedGroups=[salesKeywords,['测试','测试工程师','软件测试','自动化测试','测试开发'],['运维','运维工程师','系统运维','网络运维','云运维','SRE']];
@@ -10,10 +12,12 @@ export function collectionDraftRequest(message,state={},now=Date.now()){
   const intent=parseCollectionIntent(message),editing=collectionEditRequest(message);
   // Only server-stored, unexecuted proposals in this session are editable.
   // Never recover a cancelled/executed card or use career/history text as consent.
-  const latest=(state.actions||[]).at(-1);
+  const view=collectionDraftView(state,now),named=view.candidates.filter(p=>message.includes(p.subject)||message.includes(p.id));
+  const selected=named.length===1?named[0]:named.length>1?null:view.current;
+  const latest=(state.actions||[]).find(p=>p.id===selected?.id);
   const plan=latest&&['pending','expired'].includes(latest.status)&&['create','create_start'].includes(latest.action)&&latest.config&&now-latest.created_at<=30*60*1000?latest:null;
   if(!editing||!intent.domain||['blocked','ambiguous'].includes(intent.kind)||intent.reason_code==='quoted_evidence')return {intent,editing:false};
-  const subject=intent.subject||plan?.subject||plan?.config.keywords?.[0]||'';
+  const subject=plan&&message.includes(plan.subject||plan.config.keywords?.[0])?(plan.subject||plan.config.keywords[0]):intent.subject||plan?.subject||plan?.config.keywords?.[0]||'';
   if(!subject)return {intent:{...intent,kind:'ambiguous',reason_code:'missing_draft_subject',question:'当前会话没有可修改的待确认采集方案。请先说明岗位；尚未创建或启动任务。'},editing:true};
   const same=plan&&collectionRoleKey(subject)===collectionRoleKey(plan.subject||plan.config.keywords?.[0]);
   const allowed=same&&!/(?:创建|新建)并(?:启动|开始)/.test(message)?[plan.action]:intent.allowed_actions;
@@ -36,7 +40,7 @@ export function collectionDraftArgs(message,state,args,{cities,platforms,now=Dat
   const allCities=/(?:(?:全(?:部)?|所有)城市|全国|不限城市|城市不限)/.test(message),allPlatforms=/(?:全(?:部)?|所有)(?:平台|渠道)/.test(message);
   const expand=/(?:相关|类似|同类).{0,14}(?:关键词|检索词|搜索词)|(?:扩展|拓展|补充|生成).{0,20}(?:关键词|检索词|搜索词)/.test(message);
   const selectedCities=cities.filter(city=>message.includes(city));
-  const selectedPlatforms=Object.entries(platforms).filter(([key,name])=>message.includes(name)||message.includes(key)).map(([key])=>key);
+  const selectedPlatforms=mentionedCollectionPlatforms(message,platforms);
   const remove=/去掉|移除|删掉|删除|减少/.test(message),append=/增加|添加|补充|再加|加上/.test(message);
   const pace=/保守|慢速/.test(message)?'safe':/均衡/.test(message)?'balanced':/快速/.test(message)?'fast':null;
   const cityField=message.match(/(?:城市|地区)(?:改为|改成|换成|设为|[:：])\s*([^，,。；;\n]+)/)?.[1];
@@ -46,11 +50,14 @@ export function collectionDraftArgs(message,state,args,{cities,platforms,now=Dat
   const merged={...args};
   if(base){
     merged.label=base.label;merged.keywords=base.keywords;merged.cities=base.cities;merged.platforms=base.platforms;merged.pace=base.pace;merged.target_rows=base.target_rows;
-    if(base.city_scope==='all'&&!selectedCities.length)merged.city_scope='all';
+    merged.city_scope=base.city_scope||'selected';
     if(args.action!==context.plan.action)merged.action=args.action; // authorization rejects escalation
   }
   if(allCities){merged.cities=cities;merged.city_scope='all';}
-  else if(selectedCities.length)merged.cities=base&&remove?base.cities.filter(city=>!selectedCities.includes(city)):base&&append?[...new Set([...base.cities,...selectedCities])]:selectedCities;
+  else if(selectedCities.length){
+    merged.cities=base&&remove?base.cities.filter(city=>!selectedCities.includes(city)):base&&append?[...new Set([...base.cities,...selectedCities])]:selectedCities;
+    merged.city_scope='selected';
+  }
   if(allPlatforms){merged.platforms=Object.keys(platforms);merged.platform_scope='all';}
   else if(selectedPlatforms.length)merged.platforms=base&&remove?base.platforms.filter(platform=>!selectedPlatforms.includes(platform)):base&&append?[...new Set([...base.platforms,...selectedPlatforms])]:selectedPlatforms;
   if(pace)merged.pace=pace;

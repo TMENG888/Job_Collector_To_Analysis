@@ -1,4 +1,6 @@
+import {classifierTestMetrics} from '../job_collector_ui/public/classifier-metrics.js';
 import fs from 'node:fs/promises';
+import {checkPreparationBudget} from './preparation-budget.mjs';
 import fsSync from 'node:fs';
 import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
@@ -14,8 +16,9 @@ import {roleClassifier,supervisedRoleFamilies} from './role-classifier-registry.
 import {semanticRowKey,semanticEvidence,semanticLabelFields} from './insight-semantic-contract.mjs';
 import {jointAnnotationPrompt,validateJointSemantics,summarizeJointSemantics} from './insight-joint-annotation.mjs';
 import {createAnnotationSchemas,compileAnnotationSchema,normalizeSchemaSemantics,schemaHash} from './insight-annotation-schema.mjs';
-import {sampleInsightCandidates,assessTrainingLabels,trainingKeywords,CLASSIFIER_SAMPLE_COUNT} from './insight-sampling.mjs';
+import {sampleInsightCandidates,assessTrainingLabels,assessAnnotationCandidates,trainingKeywords,CLASSIFIER_SAMPLE_COUNT} from './insight-sampling.mjs';
 import {readLibraryTrainingPool} from './insight-training-retrieval.mjs';
+import {createTrainingSemanticRecall,selectSemanticTrainingSamples} from './training-semantic-recall.mjs';
 import {classifierStorageDirectory,classifierRetirements,isClassifierRetired,retireClassifier} from './classifier-retirement.mjs';
 
 export const QWEN_ENDPOINT='https://llm-w9jb83fq7jia0ok4.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions';
@@ -131,7 +134,7 @@ export function createInsightSupervisedHandler(service,resolveScope){
     }catch(error){json(400,{error:String(error.message).replace(/sk-[\w.\-]+/g,'[密钥隐藏]').slice(0,1900)});}return true;
   };
 }
-export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=classifierCredentials(dataDir),readRows=uri=>readClassifierRows(dataDir,uri),readTrainingPool=options=>readLibraryTrainingPool(dataDir,options),directory=classifierRoot(dataDir),trainRunner,beforeStart=async()=>{},beforeDelete=async()=>{},publishJoint,schemas=createAnnotationSchemas(dataDir,{directory:path.join(directory,'schemas')}),experiment=false,sampleRows=sampleClassifierRows,requestDelayMs=350,requestConcurrency=4}={}){
+export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=classifierCredentials(dataDir),readRows=(uri,limit)=>readClassifierRows(dataDir,uri,limit),readTrainingPool=options=>readLibraryTrainingPool(dataDir,options),semanticRecall=createTrainingSemanticRecall({dataDir}),directory=classifierRoot(dataDir),trainRunner,beforeStart=async()=>{},beforeDelete=async()=>{},publishJoint,schemas=createAnnotationSchemas(dataDir,{directory:path.join(directory,'schemas')}),experiment=false,sampleRows=sampleClassifierRows,requestDelayMs=350,requestConcurrency=4}={}){
   if(!Number.isInteger(requestConcurrency)||requestConcurrency<1||requestConcurrency>8)throw Error('标注并发须为1–8路');
   let active=null,catalogCache=null;
   const filename=id=>{if(!/^[a-f0-9-]{36}$/.test(String(id)))throw Error('无效训练任务ID');return path.join(directory,id,'state.json');};
@@ -139,7 +142,14 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
   const lockFile=path.join(directory,'run.lock');
   const semanticSummaries=new Map();
   const retired=run=>run&&isClassifierRetired(run.role,run.createdAt||'1970-01-01',directory);
-  async function selectTrainingRows(inputFile,role,count,frozen,{trainingScope='dataset',keywords='',signal}={}){
+  async function selectTrainingRows(inputFile,role,count,frozen,{trainingScope='dataset',keywords='',signal,allowCompute=false}={}){
+    if(!experiment){
+      const source=await readRows(trainingScope==='all'?'kb://all':inputFile,null);
+      const candidates=candidateRows(source.rows);
+      source.candidateRevision=hash(candidates.map(r=>[r.source_key,r.content_hash,hash(r.body)]));
+      const recall=await semanticRecall.recall({rows:candidates,schema:frozen.schema,allowCompute,signal});
+      return {source,selected:selectSemanticTrainingSamples(candidates,recall,count)};
+    }
     let source=inputFile==='kb://all'&&trainingScope==='all'?null:await readRows(inputFile);
     if(trainingScope==='all'){
       const library=await readTrainingPool({schema:frozen.schema,role,keywords,sampleCount:count,signal});
@@ -166,6 +176,12 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
     const {predictions,...summary}=evaluation||{};
     const resumable=['failed','interrupted','cancelled'].includes(run.status)&&!retired(run)&&fsSync.existsSync(path.join(directory,run.id,'sampling.json'));
     return {...run,resumable,semanticSummary,evaluation:evaluation?{...summary,human_metrics:human?.n?human:null}:null};
+  }
+  async function evaluationSummary(id){
+      const run=await read(filename(id),null);if(!run||retired(run)||run.status!=='completed')return null;
+      const e=await read(path.join(directory,id,'evaluation.json'),null);
+      if(!e||e.version!==`insight-qwen-tfidf-lr-${id}`)return null;
+      return classifierTestMetrics(e);
   }
   async function modelSpec(id,inputFile,{trial=false,role=''}={}){
     const run=await read(filename(id),null);if(retired(run))throw Error('该分类器已删除，请重新训练');if(!run||run.inputFile!==inputFile||run.status!=='completed'||role&&run.role!==role||!trial&&!run.eligible)throw Error('该模型未完成、未通过隔离代理评测，或不属于当前数据集与岗位');
@@ -196,6 +212,17 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
   }
   async function activate(id,inputFile){
     if(experiment)throw Error('隔离实验禁止启用生产模型');
+    // Explicit activation can adopt a previously completed model under the new
+    // reporting-only policy. Validate artifacts before changing eligibility.
+    const candidate=await modelSpec(id,inputFile,{trial:true});
+    const run=await read(filename(id),null);
+    if(!run.eligible){
+      const file=path.join(directory,id,'evaluation.json'),evaluation=await read(file,null);
+      if(evaluation?.version!==candidate.version)throw Error('评测与模型版本不一致');
+      await save(file,{...evaluation,previous_eligible:evaluation.eligible,eligible:true,release_policy:'completed-training-v1',quality_gate_enforced:false});
+      await update(run,{eligible:true,releasePolicy:'completed-training-v1',message:'训练已完成，评测指标已保留，允许分类发布'});
+      catalogCache=null;
+    }
     const spec=await modelSpec(id,inputFile),enabled=await read(activeFile,{});
     enabled[inputFile]=spec;await save(activeFile,enabled);
     return {message:'已采用TF-IDF＋逻辑回归；岗位筛选不再回退到规则',model:spec};
@@ -252,8 +279,7 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
       let source,selected;
       if(savedSelection){selected=savedSelection;source={total:savedSelection.sourceRows,scannedRows:run.scannedRows,rows:[]};}
       else{
-        ({source,selected}=await selectTrainingRows(run.inputFile,run.role,run.requestedSamples,frozenSchema,{trainingScope:run.trainingScope,keywords:run.trainingKeywords,signal}));
-        if(selected.samples.length<(experiment?120:CLASSIFIER_SAMPLE_COUNT))throw Error(`可用且去重的职责正文不足${experiment?120:CLASSIFIER_SAMPLE_COUNT}条，未调用模型；请补充完整岗位数据`);
+        ({source,selected}=await selectTrainingRows(run.inputFile,run.role,run.requestedSamples,frozenSchema,{trainingScope:run.trainingScope,keywords:run.trainingKeywords,signal,allowCompute:true}));
         await save(path.join(runDir,'sampling.json'),{...selected,inputFile:run.inputFile,sourceRows:source.total,semanticSourceKeys:candidateRows(source.rows).map(r=>r.semantic_key)});
       }
       const oldSamples=await read(path.join(runDir,'samples.json'),{samples:[]}),oldSemantic=await read(path.join(runDir,'semantic-partial.json'),{rows:[]});
@@ -266,15 +292,20 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
       const checkpoint=async()=>{
         await save(path.join(runDir,'checkpoint.json'),progress);
         await save(path.join(runDir,'samples.json'),{id:run.id,role:run.role,model:run.model,annotation:run.model+' API pseudo-labels',annotationSchema:run.annotationSchema,sampling:run.sampling,samples:labeled});
-        if(run.jointAnnotations)await save(path.join(runDir,'semantic-partial.json'),{rows:semanticRows});
+        if(run.jointAnnotations){
+          await save(path.join(runDir,'semantic-partial.json'),{rows:semanticRows});
+          const sources=new Map(selected.samples.map(s=>[s.semantic_key,s]));
+          const documents=semanticRows.filter(r=>r.typed_spans&&sources.has(r.key)).map(r=>({id:r.key,kind:'jd',role:run.role,text:sources.get(r.key).body,spans:Object.fromEntries(Object.entries(r.typed_spans).filter(([,v])=>Array.isArray(v)).map(([field,spans])=>[field,spans.map(({text,start,end})=>({text,start,end}))])),source_sample_id:sources.get(r.key).id,model:run.model,annotation:'model-assisted; requires review and grouped split before UIE training'}));
+          await save(path.join(runDir,'uie-training-spans.json'),{version:'matching-typed-spans-v1',offset_encoding:'UTF-16',documents});
+        }
         await save(path.join(runDir,'validation-errors.json'),{errors:progress.errors,skipped:progress.skipped});
-        await update(run,{labeled:labeled.length,skipped:progress.skipped.length,processed:labeled.length+progress.skipped.length,validationFailures:progress.errors.length,retryRequests:run.retryRequests||0,positive:labeled.filter(s=>s.label==='include').length,negative:labeled.filter(s=>s.label==='exclude').length,review:labeled.filter(s=>s.label==='review').length,trainingReadiness:assessTrainingLabels(labeled,run.requestedSamples),...(run.jointAnnotations?{semanticProcessed:semanticRows.length,semanticAccepted:semanticRows.filter(r=>r.fit==='include').length,semanticSummary:summarizeJointSemantics(semanticRows)}:{})});
+        await update(run,{labeled:labeled.length,skipped:progress.skipped.length,processed:labeled.length+progress.skipped.length,validationFailures:progress.errors.length,retryRequests:run.retryRequests||0,positive:labeled.filter(s=>s.label==='include').length,negative:labeled.filter(s=>s.label==='exclude').length,review:labeled.filter(s=>s.label==='review').length,trainingReadiness:assessTrainingLabels(labeled,run.requestedSamples,{experiment}),...(run.jointAnnotations?{semanticProcessed:semanticRows.length,semanticAccepted:semanticRows.filter(r=>r.fit==='include').length,semanticSummary:summarizeJointSemantics(semanticRows)}:{})});
       };
       await update(run,{status:'labeling',message:'按固定样本继续标注；格式或接口临时异常重试一次，仍失败跳过',sourceRows:source.total,sampled:selected.samples.length,...(!savedSelection?{scannedRows:source.scannedRows??source.rows.length,poolRows:source.rows.length,scopeCandidates:selected.scope_candidates,backgroundCandidates:selected.background_candidates,sampling:selected.sampling||null}:{})});
       const makeBatch=samples=>samples.map((s,i)=>{
         const options=evidenceOptions(s.model_body).map((o,j)=>({...o,id:run.jointAnnotations?'D'+(j+1):o.id}));
         const semantic_options=[...options.filter(o=>s.body.includes(o.quote)).map(o=>({...o,field:'job_description'})),...s.semantic_options.map(o=>({...o,id:'S'+o.id}))];
-        return {...s,id:String(i+1),sourceId:s.id,options,semantic_options};
+        return {...s,id:String(i+1),sourceId:s.id,options,semantic_options,typed_required:run.typedAnnotationsVersion==='matching-typed-spans-v1'};
       });
       const consume=async(record,requestNo,batch)=>{
         let validated,semantic,error;
@@ -343,13 +374,21 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
         await applyRecord(record,n,makeBatch(originals));
       }
       await checkpoint();
+      // Reconcile previously paid responses before gating any NEW request.
+      // A fully labeled historic run still has to pass the current label gate.
+      const annotationReadiness=assessAnnotationCandidates(selected.samples,{schema:frozenSchema.schema,recall:selected.semanticRecall,experiment});
+      await update(run,{annotationReadiness,semanticRecall:selected.semanticRecall||null,semanticUsage:selected.semanticRecall?.usage||null});
+      if((labeled.length+progress.skipped.length<selected.samples.length||!savedSelection)&&!annotationReadiness.ready){
+        await update(run,{status:annotationReadiness.status==='needs_samples'?'needs_samples':'needs_validation',eligible:false,semanticStatus:run.jointAnnotations?'not-published':null,message:annotationReadiness.message,finishedAt:stamp()});
+        return;
+      }
       await update(run,{requestConcurrency,effectiveConcurrency:Math.min(requestConcurrency,run.effectiveConcurrency||requestConcurrency)});
       const tokenWindow=[];
       const prepareRequest=originals=>{
         const batch=makeBatch(originals),retry=batch.some(s=>(progress.attempts[s.sourceId]||0)>0);
-        const messages=[{role:'system',content:annotationPrompt},{role:'user',content:JSON.stringify({target_role:run.role,jobs:batch.map(s=>run.jointAnnotations?{id:s.id,title:s.title,classification_evidence_options:s.options,semantic_evidence_options:s.semantic_options}:{id:s.id,title:s.title,body:s.model_body,evidence_options:s.options})})}];
+        const messages=[{role:'system',content:annotationPrompt},{role:'user',content:JSON.stringify({target_role:run.role,jobs:batch.map(s=>run.jointAnnotations?{id:s.id,title:s.title,semantic_source_text:s.body,classification_evidence_options:s.options,semantic_evidence_options:s.semantic_options}:{id:s.id,title:s.title,body:s.model_body,evidence_options:s.options})})}];
         if(retry)messages.push({role:'user',content:'上次响应未通过结构校验。严格使用label字段（字段名不能写成include|exclude|review），值只能是include、exclude或review；id必须与本次输入一致。返回完整合法JSON和所有必需数组。'});
-        const inputUpper=Buffer.byteLength(JSON.stringify(messages),'utf8')+1024,maxTokens=run.jointAnnotations?6000:1600;
+        const inputUpper=Buffer.byteLength(JSON.stringify(messages),'utf8')+1024,maxTokens=run.jointAnnotations?8000:1600;
         return {batch,retry,messages,maxTokens,tokens:inputUpper+maxTokens,reserved:(inputUpper*run.inputPrice+maxTokens*run.outputPrice)/1e6};
       };
       const sendRequest=async item=>{
@@ -388,6 +427,7 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
           item.requestNo=run.requestsStarted+wave.length+1;reservedTotal+=item.reserved;wave.push(item);
         }
         const tokenUpper=wave.reduce((sum,item)=>sum+item.tokens,0);
+        checkPreparationBudget(run.budget,run.costEstimate||0,reservedTotal);
         while(true){
           signal.throwIfAborted();const now=Date.now();while(tokenWindow.length&&now-tokenWindow[0].at>=60000)tokenWindow.shift();
           if(tokenWindow.reduce((sum,item)=>sum+item.tokens,0)+tokenUpper<=5000000)break;
@@ -423,7 +463,7 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
       await runTraining(run);
       const evaluation=await read(path.join(directory,run.id,'evaluation.json'),null);if(!evaluation)throw Error('训练未生成评测结果');
       signal.throwIfAborted();
-      await update(run,{status:'completed',eligible:evaluation.eligible,message:evaluation.eligible?'模型已通过代理评测，岗位洞察自动采用TF-IDF＋逻辑回归（非人工准确率）':'模型未通过代理评测门槛；保留既有合格模型，无模型时暂停分析，不回退规则',finishedAt:stamp()});
+      await update(run,{status:'completed',eligible:evaluation.eligible,message:evaluation.eligible?'模型训练已完成，评测指标已保留':'模型未通过代理评测门槛；保留既有合格模型，无模型时暂停分析，不回退规则',finishedAt:stamp()});
       if(evaluation.eligible&&!experiment)await activate(run.id,run.inputFile);
       if(experiment)await update(run,{message:'隔离实验已完成；未启用模型或发布词云',semanticStatus:'experimental'});
       if(run.jointAnnotations&&!experiment){
@@ -461,9 +501,10 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
       }finally{await handle.close();const lock=await read(lockFile,null);if(lock?.id===lockId)await fs.unlink(lockFile);}
     },
     async run(id){const settling=active?.id===id;const run=await result(await read(filename(id),null));return run?{...run,settling:settling||active?.id===id}:null;},
+    evaluationSummary,
     async catalog(){
       if(catalogCache&&Date.now()-catalogCache.at<5000)return structuredClone(catalogCache.value);
-      const models=new Map(supervisedRoleFamilies().filter(role=>!isClassifierRetired(role,null,directory)).map(role=>{const metadata=roleClassifier(role).metadata;return [role,{role,status:'ready',source:'bundled',version:metadata.version}];}));
+      const models=new Map(supervisedRoleFamilies().filter(role=>!isClassifierRetired(role,null,directory)).map(role=>{const metadata=roleClassifier(role).metadata;return [role,{role,status:'ready',source:'bundled',version:metadata.version,metrics:classifierTestMetrics({...metadata.provenance,version:metadata.version})}];}));
       const index=await read(indexFile,[]);
       for(const entry of index){
         const run=await read(filename(entry.id),null);if(!run?.role||retired(run))continue;
@@ -472,7 +513,27 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
           catch(error){if(!models.has(run.role))models.set(run.role,{role:run.role,status:'invalid',reason:error.message});}
         }else if(!models.has(run.role))models.set(run.role,{role:run.role,status:run.status==='completed'?'rejected':run.status,source:'candidate',inputFile:run.inputFile,runId:run.id});
       }
+      for(const item of models.values())if(item.runId)item.metrics=await evaluationSummary(item.runId);
       const roles=[...models.values()],value={roles,readyCount:roles.filter(r=>r.status==='ready').length,pendingCount:roles.filter(r=>r.status!=='ready').length,retiredRoles:classifierRetirements(directory).roles};catalogCache={at:Date.now(),value};return structuredClone(value);
+    },
+    async matchingSkillSchema(role,snapshot){
+      if(!snapshot?.model_version)throw Error('岗位快照缺少分类器版本，无法绑定技能词典');
+      for(const entry of await read(indexFile,[])){
+        const run=await read(filename(entry.id),null);
+        if(run?.role!==role||run.status!=='completed'||!run.eligible||retired(run))continue;
+        const candidate=await read(path.join(directory,run.id,'model.json'),null);
+        if(candidate?.version!==snapshot.model_version)continue;
+        const spec=await modelSpec(run.id,run.inputFile,{role});
+        if(spec.version!==snapshot.model_version||snapshot.model_sha256&&spec.sha256!==snapshot.model_sha256)continue;
+        const frozen=await read(path.join(directory,run.id,'annotation-schema.json'),null);
+        if(!frozen?.schema||frozen.sha256!==run.annotationSchema?.sha256||schemaHash(frozen.schema)!==frozen.sha256)throw Error('分类器训练规范快照校验失败');
+        return {...frozen,classifierVersion:spec.version};
+      }
+      if(supervisedRoleFamilies().includes(role)){
+        const metadata=roleClassifier(role).metadata;
+        if(metadata.version===snapshot.model_version&&(!snapshot.model_sha256||metadata.artifact_sha256===snapshot.model_sha256))return null;
+      }
+      throw Error('没有找到与岗位快照版本一致的分类器训练规范');
     },
     async assistantModels(){
       const catalog=await this.catalog(),models=[];
@@ -488,7 +549,12 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
       trainingKeywords(options.keywords||'');
       const frozen=await schemas.resolve(inputFile,role),{source,selected}=await selectTrainingRows(inputFile,role,sampleCount,frozen,options);
       const scannedRows=source.scannedRows??source.rows.length;
-      return {inputFile,role,readOnly:true,paidRequests:0,annotationSchema:{id:frozen.id,sha256:frozen.sha256},sourceRows:source.total,scannedRows,poolRows:source.rows.length,scopeCandidates:selected.scope_candidates,sampled:selected.samples.length,sampling:selected.sampling||null,canStart:selected.samples.length>=(experiment?120:CLASSIFIER_SAMPLE_COUNT),warnings:[...(selected.sampling?.warnings||[]),...(scannedRows<source.total?['本次读取预算未覆盖全部岗位，请勿将候选数当作全库数量']:[])]};
+      const annotationReadiness=assessAnnotationCandidates(selected.samples,{schema:frozen.schema,recall:selected.semanticRecall,experiment});
+      return {inputFile,role,readOnly:!options.allowCompute,paidRequests:options.allowCompute?selected.semanticRecall?.usage?.requests||0:0,semanticRecall:selected.semanticRecall,annotationSchema:{id:frozen.id,sha256:frozen.sha256},sourceRows:source.total,scopeRevision:source.candidateRevision,scannedRows,poolRows:source.rows.length,scopeCandidates:selected.scope_candidates,sampled:selected.samples.length,sampling:selected.sampling||null,annotationReadiness,canStart:annotationReadiness.ready,warnings:[...(selected.sampling?.warnings||[]),...(scannedRows<source.total?['本次读取预算未覆盖全部岗位，请勿将候选数当作全库数量']:[])]};
+    },
+    async prepareSampling(inputFile,role,sampleCount=CLASSIFIER_SAMPLE_COUNT,options={}){
+      if(options.confirmed!==true)throw Error('请先确认UIE技能职责与向量准备');
+      return this.previewSampling(inputFile,role,sampleCount,{...options,allowCompute:true});
     },
     async start({inputFile,role,sampleCount=CLASSIFIER_SAMPLE_COUNT,budget=null,inputPrice=QWEN_PRICING.input_per_million,outputPrice=QWEN_PRICING.output_per_million,jointAnnotations=false,trainingScope='dataset',trainingKeywords:keywords=''}){
       if(!experiment&&sampleCount!==CLASSIFIER_SAMPLE_COUNT)throw Error('岗位分类器标注量固定为500条，请刷新界面后重试');
@@ -502,7 +568,7 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
       if(!String(inputFile).startsWith('kb://')||inputFile==='kb://all'&&trainingScope!=='all'||!role||/^(自动识别|auto)$/i.test(role))throw Error('请先指定目标岗位，不对全库混合岗位盲目训练');
       if(!Number.isInteger(sampleCount)||sampleCount<120||sampleCount>2000||![inputPrice,outputPrice].every(v=>Number.isFinite(v)&&v>0&&v<=100))throw Error('样本数120–2000；请填写有效Token估算单价');
       const frozenSchema=await schemas.resolve(inputFile,role);
-      const run={id:randomUUID(),inputFile,role,model:QWEN_MODEL,semanticFields:jointAnnotations?semanticLabelFields:[],jointAnnotations,semanticStatus:jointAnnotations?'pending':null,status:'preparing',message:'正在固定抽样范围',requestedSamples:sampleCount,budget,inputPrice,outputPrice,sampled:0,labeled:0,positive:0,negative:0,review:0,promptTokens:0,completionTokens:0,totalTokens:0,cachedTokens:0,costEstimate:0,unknownUsageRequests:0,requestsStarted:0,requestsCompleted:0,inFlight:false,pendingRequests:{},requestConcurrency,effectiveConcurrency:requestConcurrency,createdAt:stamp()};
+      const run={id:randomUUID(),inputFile,role,model:QWEN_MODEL,semanticFields:jointAnnotations?semanticLabelFields:[],jointAnnotations,typedAnnotationsVersion:jointAnnotations?'matching-typed-spans-v1':null,semanticStatus:jointAnnotations?'pending':null,status:'preparing',message:'正在固定抽样范围',requestedSamples:sampleCount,budget,inputPrice,outputPrice,sampled:0,labeled:0,positive:0,negative:0,review:0,promptTokens:0,completionTokens:0,totalTokens:0,cachedTokens:0,costEstimate:0,unknownUsageRequests:0,requestsStarted:0,requestsCompleted:0,inFlight:false,pendingRequests:{},requestConcurrency,effectiveConcurrency:requestConcurrency,createdAt:stamp()};
       run.experiment=experiment;run.trainingScope=trainingScope;run.trainingKeywords=keywords;run.annotationSchema={id:frozenSchema.id,version:frozenSchema.version,sha256:frozenSchema.sha256};
       const controller=new AbortController();active={id:run.id,controller,child:null};
       try{

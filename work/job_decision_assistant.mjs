@@ -1,3 +1,4 @@
+import {matchesDimension,employmentTags} from '../job_collector_ui/public/job-dimensions.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
@@ -32,7 +33,7 @@ export function extractResumeSkills(resume,names){
 function experienceMatches(value,years){
   if(years==null||years==='')return true;
   if(/不限|无需经验/.test(value))return true;
-  if(/应届|在校/.test(value))return Number(years)===0;
+  if(/应届|在校/.test(value)&&!/[0-9].*年/.test(value))return false;
   const nums=value.match(/\d+(?:\.\d+)?/g)?.map(Number)||[];
   if(!nums.length)return false;
   if(/以上/.test(value))return Number(years)>=nums[0];
@@ -41,7 +42,7 @@ function experienceMatches(value,years){
 }
 export function filterAssistantJobs(jobs,filters={}){
   const cities=filters.cities?.length?filters.cities:filters.city?[filters.city]:[];
-  return jobs.filter(j=>j.admission?.retrieval!==false&&matchesCareerGoal(j,filters)&&(!filters.roles?.length||filters.roles.some(role=>j.role_families?.includes(role)))&&(!cities.length||cities.includes(cohortConditionValue(j,'city')))&&(!filters.exclude_cities?.includes(cohortConditionValue(j,'city')))&&educationAdmits(j,filters.candidate_education)&&['education','experience','employment_type'].every(f=>!filters[f]||(f==='employment_type'&&filters.career_stage)||(f==='employment_type'&&filters[f]==='实习'&&/实习/.test(j.job_name||''))||cohortConditionValue(j,f)===cohortConditionValue({[f]:filters[f]},f))&&experienceMatches(String(j.experience||''),filters.years)
+  return jobs.filter(j=>j.admission?.retrieval!==false&&matchesCareerGoal(j,filters)&&(!filters.roles?.length||filters.roles.some(role=>j.role_families?.includes(role)))&&(!cities.length||cities.includes(cohortConditionValue(j,'city')))&&(!filters.exclude_cities?.includes(cohortConditionValue(j,'city')))&&educationAdmits(j,filters.candidate_education)&&['education','experience','employment_type'].every(f=>!filters[f]||(['experience','employment_type'].includes(f)?matchesDimension(j,f,filters[f]):cohortConditionValue(j,f)===cohortConditionValue({[f]:filters[f]},f)))&&experienceMatches(String(j.experience||''),filters.years)
     &&((filters.salary_min_k==null&&filters.salary_max_k==null)||!j.salary_raw||parseOriginalSalary(j.salary_raw)?.period==='month')
     &&(filters.salary_min_k==null||(Number.isFinite(j.salary_midpoint_k)&&j.salary_midpoint_k>=filters.salary_min_k))
     &&(filters.salary_max_k==null||(Number.isFinite(j.salary_midpoint_k)&&j.salary_midpoint_k<=filters.salary_max_k)));
@@ -101,7 +102,7 @@ export function answerRoleComparison(index,roles,filters={}){
   const commonFilters={...filters};delete commonFilters.roles;
   const groups=roles.map(role=>({role,jobs:filterAssistantJobs(index.jobs,{...commonFilters,roles:[role]}).filter(originalMonthly)}));
   const comparisons=groups.map(g=>({role:g.role,matched_jobs:g.jobs.length,statistics:salarySummary(g.jobs),frequent_skills:labelFrequency(g.jobs,'skills').slice(0,10),
-    employment:labelFrequency(g.jobs.map(j=>({...j,types:[j.employment_type]})),'types'),platforms:[...new Set(g.jobs.map(j=>j.platform))]}));
+    employment:labelFrequency(g.jobs.map(j=>({...j,types:employmentTags(j)})),'types'),platforms:[...new Set(g.jobs.map(j=>j.platform))]}));
   const stratum=j=>[cohortConditionValue(j,'city'),j.experience,j.education,j.employment_type].join(' | ');
   const maps=groups.map(g=>{const map=new Map();g.jobs.forEach(j=>{const key=stratum(j);if(/未明确/.test(key))return;if(!map.has(key))map.set(key,[]);map.get(key).push(j);});return map;});
   const strata=[...(maps[0]?.keys()||[])].filter(key=>maps.every(m=>m.has(key)&&salarySummary(m.get(key)).valid_salary_rows>=5)).map(key=>({conditions:key,groups:maps.map((m,i)=>({role:roles[i],...salarySummary(m.get(key))}))})).slice(0,8);

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>岗位采集控制台</title>
+  <title>求职智能体</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22><rect width=%2264%22 height=%2264%22 rx=%2216%22 fill=%22%2383ded0%22/><text x=%2214%22 y=%2241%22 font-size=%2226%22 font-family=%22Arial%22 font-weight=%22700%22 fill=%22%230d3735%22>JC</text></svg>" />
   <link rel="stylesheet" href="/styles.css?v=20261104-task-list-recovery" />
   <link rel="stylesheet" href="/design-system.css?v=20261112-collection-keywords" />
@@ -13,27 +13,15 @@
   <link rel="stylesheet" href="/confirmation-dialog.css?v=20261112-clear-prompts" />
   <link rel="stylesheet" href="/resume-matching.css?v=20261118-memory" />
   <link rel="stylesheet" href="/source-data.css?v=20261119-pipeline" />
+  <link rel="stylesheet" href="/career-workspace.css?v=20261204-readiness" />
+  <link rel="stylesheet" href="/collection-readiness.css?v=20261204-readiness" />
+  <link rel="stylesheet" href="/assistant-insight-blocks.css?v=20261122" />
+  <link rel="stylesheet" href="/assistant-composer.css?v=20261130-message-hover-time" />
+  <link rel="stylesheet" href="/collection-cards.css?v=20261207-page-batch" />
 </head>
-<body>
+<body class="career-app">
   <div class="shell">
-    <aside class="sidebar">
-      <div class="brand">
-        <div class="brand-mark">JC</div>
-        <div><strong>Job Collector</strong><span>岗位采集控制台</span></div>
-      </div>
-      <nav aria-label="主导航">
-        <a class="nav-item active" href="/tasks" data-view="tasks" aria-label="任务中心" title="任务中心"><span aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></svg></span> 任务中心</a>
-        <a class="nav-item" href="/sources" data-view="quality" aria-label="源数据" title="源数据"><span aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11M15 9v11M3 14h18"/></svg></span> 源数据</a>
-        <a class="nav-item" href="/insights" data-view="insights" aria-label="岗位洞察" title="岗位洞察"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 4v16h16M8 15l4-5 4 2 4-7"/></svg></span> 岗位洞察</a>
-        <a class="nav-item" href="/matching" data-view="matching" aria-label="简历匹配" title="简历匹配"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6M8 13h5m-5 4h3m3 0 2 2 4-4"/></svg></span> 简历匹配</a>
-        <a class="nav-item" href="/?view=assistant" data-view="assistant" aria-label="求职助手" title="求职助手"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z"/></svg></span> 求职助手</a>
-        <button class="nav-item" id="showGuide" aria-label="使用与安全" title="使用与安全"><span aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2l-1.5 1v1M12 16h.01"/></svg></span> 使用与安全</button>
-      </nav>
-      <div class="sidebar-note">
-        <span class="pulse" role="img" aria-label="本地运行，仅监听127.0.0.1，登录态不会上传" title="本地运行 · 登录态不会上传"></span>
-        <div><strong>本地运行</strong></div>
-      </div>
-    </aside>
+    <button id="showGuide" hidden>使用帮助</button>
 
     <main>
       <header class="topbar">
@@ -71,25 +59,26 @@
         <div class="assistant-workspace">
         <button class="assistant-history-backdrop" id="assistantHistoryBackdrop" aria-label="关闭会话栏" hidden></button>
         <aside class="assistant-history" id="assistantHistory" aria-label="聊天历史">
-          <div class="assistant-history-heading"><span>✧ 求职助手</span><button type="button" id="assistantHistoryClose" class="ghost" aria-label="收起会话栏">‹</button></div>
-          <button type="button" class="assistant-new-chat" id="assistantClear"><span>＋</span> 新对话</button>
+          <div class="assistant-history-heading"><span>✧ 求职智能体</span><button type="button" id="assistantHistoryClose" class="ghost" aria-label="收起会话栏">‹</button></div>
+          <button type="button" class="assistant-new-chat" id="assistantClear"><span>＋</span> 新会话</button>
           <label class="assistant-history-search"><span aria-hidden="true">⌕</span><input id="assistantSessionSearch" type="search" placeholder="搜索会话" aria-label="搜索会话" autocomplete="off" /></label>
           <div class="assistant-history-list" id="assistantSessionList" aria-label="会话列表"><p class="assistant-history-empty">正在读取历史…</p></div>
           <p id="assistantHistoryNotice" class="assistant-history-notice" role="status"></p>
-          <div class="assistant-history-footer"><span class="pulse"></span><div><b>本机加密保存</b></div></div>
+          
         </aside>
         <section class="assistant-chat-shell assistant-is-empty">
-          <div class="assistant-chat-header"><div class="assistant-header-title"><button type="button" class="ghost assistant-history-toggle" id="assistantHistoryToggle" aria-label="展开会话栏" aria-controls="assistantHistory" aria-expanded="true">☰</button><span class="assistant-brand-icon" aria-hidden="true">✧</span><div><h2 id="assistantConversationTitle">新对话</h2></div></div><div class="assistant-header-actions"><button type="button" class="ghost" id="assistantModelOpen" aria-haspopup="dialog" aria-controls="assistantModelDialog">⚙ 模型设置</button></div></div>
+          <div class="assistant-chat-header"><div class="assistant-header-title"><button type="button" class="ghost assistant-history-toggle" id="assistantHistoryToggle" aria-label="展开会话栏" aria-controls="assistantHistory" aria-expanded="true">☰</button><span class="assistant-brand-icon" aria-hidden="true">✧</span><div><h2 id="assistantConversationTitle">新对话</h2></div></div><div class="assistant-header-actions"><button type="button" class="ghost" data-workspace-utility="readiness" aria-controls="careerResultPanel">待核实</button><button type="button" class="ghost" id="careerResultsToggle" aria-controls="careerResultPanel" aria-expanded="false">结果 <span id="careerResultsCount"></span></button><button type="button" class="ghost" id="assistantModelOpen" aria-haspopup="dialog" aria-controls="assistantModelDialog">⚙ 模型设置</button></div></div>
           <details class="assistant-context-details"><summary>岗位证据库</summary><p id="assistantContext" class="assistant-muted">正在读取证据库…</p></details>
           <div id="assistantConditions" class="assistant-condition-bar" hidden></div>
-          <div class="assistant-chat-stage"><section id="assistantMessages" class="assistant-messages" role="log" aria-label="求职助手对话" aria-live="polite"></section>
-          <div class="assistant-chat-examples"><button type="button" data-assistant-example="requirements"><span>⌁ 岗位要求</span><small>这个岗位需要哪些技能？</small></button><button type="button" data-assistant-example="search"><span>⌕ 找到机会</span><small>北京 · 三年经验 · 本科</small></button><button type="button" data-assistant-example="compare"><span>⇄ 岗位对比</span><small>对比前两个岗位</small></button><button type="button" data-assistant-example="collection"><span>▦ 采集中心</span><small>查看任务与最新进度</small></button></div></div>
+          <div id="careerTaskStrip" class="cw-task-strip" hidden></div><div class="assistant-chat-stage"><section id="assistantMessages" class="assistant-messages" role="log" aria-label="求职助手对话" aria-live="polite"></section>
+          <div class="assistant-chat-examples"><button type="button" data-assistant-example="matching"><span>从我的简历开始</span></button><button type="button" data-assistant-example="insight"><span>了解一个岗位</span></button><button type="button" data-assistant-example="collection"><span>补充岗位证据</span></button><button type="button" data-assistant-example="quality"><span>检查数据质量</span></button></div></div>
           <div class="assistant-scroll-tools"><button type="button" id="assistantScrollLatest" class="assistant-scroll-latest" hidden aria-label="回到最新消息">↓ 回到最新</button></div>
-          <form id="assistantForm" class="assistant-composer"><label class="assistant-chat-label" for="assistantMessage">给求职助手发消息</label><textarea id="assistantMessage" name="message" rows="2" maxlength="40000" placeholder="说说你想找的工作，或粘贴、上传简历…"></textarea>
-            <div id="assistantAttachment" class="assistant-attachment hidden" aria-live="polite"></div><input id="assistantResumeFile" type="file" accept=".txt,.md,.pdf,.docx" hidden />
-            <div class="assistant-composer-footer"><div class="assistant-composer-tools"><button type="button" id="assistantAttach" class="ghost" title="上传简历：TXT、Markdown、文字PDF、DOCX；最多3MB">＋ 附件</button><span id="assistantModelBadge" class="assistant-model-badge">本地模式</span></div><div class="assistant-send-tools"><button class="primary" type="submit" id="assistantSubmit" aria-label="发送消息" title="Enter 发送 · Shift + Enter 换行">↑</button></div></div><p id="assistantNotice" class="assistant-chat-label" role="status" aria-live="polite"></p>
+          <form id="assistantForm" class="assistant-composer"><label class="assistant-chat-label" for="assistantMessage">给求职智能体发消息</label><div id="assistantAttachment" class="assistant-attachment hidden" aria-live="polite"></div><textarea id="assistantMessage" name="message" rows="2" maxlength="40000" placeholder="输入求职目标，或上传简历开始…"></textarea>
+            <input id="assistantResumeFile" type="file" accept=".txt,.md,.pdf,.docx,.doc,.xlsx,.xls,.pptx,.ppt,.html,.htm,.tex,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff" multiple hidden />
+            <div class="assistant-composer-footer"><div class="assistant-composer-tools"><button type="button" id="assistantAttach" class="ghost" aria-label="添加文件或图片" title="文档最多3MB，图片最多10MB；图片由DeepSeek OCR识别，按页计费"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg></button></div><div class="assistant-send-tools"><span id="assistantModelBadge" class="assistant-model-badge">本地模式</span><button class="primary" type="submit" id="assistantSubmit" aria-label="发送消息" title="Enter 发送 · Shift + Enter 换行"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button></div></div><p id="assistantNotice" class="assistant-chat-label" role="status" aria-live="polite"></p>
           </form>
         </section>
+        <aside id="careerResultPanel" class="cw-result-panel" aria-labelledby="careerResultTitle" tabindex="-1" hidden><header class="cw-panel-heading"><h2 id="careerResultTitle">会话结果</h2><button type="button" class="ghost" id="careerPanelClose" aria-label="关闭结果面板">×</button></header><div id="careerResultBody" class="cw-panel-body"></div></aside>
         </div>
         <dialog id="assistantSessionDialog" class="assistant-session-dialog" aria-labelledby="assistantSessionDialogTitle">
           <form id="assistantSessionForm"><div class="assistant-session-dialog-head"><h3 id="assistantSessionDialogTitle">管理会话</h3><button type="button" class="ghost" id="assistantSessionDialogClose" aria-label="关闭会话管理">×</button></div><label>会话名称<input name="title" maxlength="80" required autocomplete="off" /></label><p id="assistantSessionDialogNotice" role="status"></p><div class="assistant-session-dialog-actions"><button type="button" class="assistant-delete-session" id="assistantSessionDelete">删除会话</button><button type="submit" class="primary" id="assistantSessionRename">保存名称</button></div></form>
@@ -119,7 +108,7 @@
   <dialog id="assistantModelDialog" class="assistant-model-dialog" aria-labelledby="assistantModelTitle">
     <form id="assistantModelForm">
       <div class="dialog-head"><div><h2 id="assistantModelTitle">模型设置</h2></div><button type="button" class="close" data-close-assistant-model aria-label="关闭模型设置">×</button></div>
-      <div class="assistant-form-grid"><label>供应商<select name="provider" autofocus><option value="deepseek">DeepSeek</option><option value="qwen">通义千问 DashScope</option></select></label><label>模型 ID<input name="model" value="deepseek-flash" required maxlength="120" placeholder="填写账户可用的模型 ID" /></label><label>新 API 密钥<input name="apiKey" type="password" required autocomplete="off" spellcheck="false" maxlength="512" placeholder="仅在本机填写，保存后清空" /></label></div>
+      <div class="assistant-form-grid"><label>供应商<select name="provider" autofocus><option value="deepseek">DeepSeek</option><option value="qwen">通义千问 DashScope</option></select></label><label>模型 ID<input name="model" value="deepseek-flash" required maxlength="120" placeholder="填写账户可用的模型 ID" /></label><label>新 API 密钥<input name="apiKey" type="password" required autocomplete="off" spellcheck="false" maxlength="512" placeholder="输入 API 密钥" /></label></div>
       <p id="assistantModelNotice" role="status" aria-live="polite"></p>
       <div class="dialog-actions"><button type="button" class="ghost" data-close-assistant-model>取消</button><button type="submit" class="primary" id="assistantModelSave">加密保存配置</button></div>
     </form>
@@ -184,21 +173,6 @@
     </form>
   </dialog>
   <dialog id="interviewRanking" class="interview-dialog" aria-labelledby="interviewRankingTitle"><div class="dialog-head"><div><h2 id="interviewRankingTitle" tabindex="-1">面经影响力排行</h2></div><button type="button" class="close" data-interview="close-ranking" aria-label="关闭面经排行">×</button></div><div id="interviewRankingStatus" class="interview-sr-only" role="status" aria-live="polite" aria-atomic="true"></div><div id="interviewRankingBody" aria-busy="false"></div></dialog>
-  <dialog id="interviewClassifier" class="interview-dialog" aria-labelledby="interviewClassifierTitle">
-    <div class="dialog-head"><div><h2 id="interviewClassifierTitle">牛客 · Qwen 标注与训练</h2><p id="interviewClassifierScope"></p></div><button type="button" class="close" data-classifier-close aria-label="关闭面经标注">×</button></div>
-    <div class="interview-classifier-body">
-      <div id="interviewClassifierError" class="interview-error" role="alert" hidden></div>
-      <form id="interviewClassifierForm">
-        <div class="interview-budget-grid"><label>抽样篇数<input name="sampleCount" type="number" min="60" max="1000" step="1" value="200" required /></label></div>
-        <p id="interviewClassifierCredential" class="interview-note"></p>
-        <details class="interview-model"><summary>费用与评测设置</summary><div class="interview-budget-grid"><label>输入单价（元 / 百万 Token）<input name="inputPrice" type="number" min="0.001" max="100" step="0.001" value="0.8" required /></label><label>输出单价（元 / 百万 Token）<input name="outputPrice" type="number" min="0.001" max="100" step="0.001" value="2.7" required /></label></div><p id="interviewClassifierBenchmark"></p></details>
-        <label class="interview-classifier-consent"><input type="checkbox" name="confirmed" /> 同意向 Qwen 发送本任务的脱敏公开面经，处理公开面经</label>
-        <div class="interview-actions"><button class="primary" type="submit" disabled>Qwen 标注并训练</button><button id="interviewClassifierRefresh" class="ghost" type="button">刷新</button><button id="interviewClassifierCancel" class="ghost" type="button" disabled>停止本轮</button></div>
-      </form>
-      <div id="interviewClassifierResult" aria-live="polite"></div>
-      <div class="interview-actions"><button id="interviewClassifierPublish" class="secondary" type="button" disabled>应用已保存标签</button><button id="interviewClassifierActivate" class="ghost" type="button" disabled>启用合格分类器硬筛</button></div>
-    </div>
-  </dialog>
   <dialog id="guideDialog" class="guide-dialog">
     <div class="dialog-head"><div><h2>使用与安全</h2></div><button class="close" data-close-guide>×</button></div>
     <div class="guide-content">
@@ -215,6 +189,6 @@
 
   <div class="toast" id="toast"></div>
   <script src="/vendor/d3.min.js"></script>
-  <script type="module" src="/app.js?v=20261119-pipeline"></script>
+  <script type="module" src="/app.js?v=20261205-source-summary"></script>
 </body>
 </html>

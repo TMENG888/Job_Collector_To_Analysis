@@ -14,7 +14,7 @@ function patchNode(current, desired) {
   }
   for (const attr of [...current.attributes]) {
     // Preserve the user's expanded channel details during live polling.
-    if (attr.name==='open' && current.matches('details.collection-channel-details')) continue;
+    if (attr.name==='open' && current.matches('details.collection-channel-details,details.collection-disclosure')) continue;
     if (!desired.hasAttribute(attr.name)) current.removeAttribute(attr.name);
   }
   for (const attr of [...desired.attributes]) if (current.getAttribute(attr.name) !== attr.value) current.setAttribute(attr.name, attr.value);

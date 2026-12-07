@@ -2,22 +2,39 @@ import {knowledgeStore} from './job_knowledge_store.mjs';
 import {createQualityService} from './job_data_quality_service.mjs';
 import {createSourceDataService} from './job_source_data.mjs';
 import {createJobProcessingService} from './job_processing.mjs';
+import {createJobDeletionService} from './job_deletion.mjs';
 export function createKnowledgeHandler(dataDir){
   const store=knowledgeStore(dataDir);
   const quality=createQualityService({database:store.filename});
   const sources=createSourceDataService(dataDir);
   const processing=createJobProcessingService(dataDir,{database:store.filename});
-  return async(req,res,pathname)=>{
+  const deletions=createJobDeletionService(dataDir);
+  const handler=async(req,res,pathname)=>{
     const match=pathname.match(/^\/api\/knowledge\/tasks\/([^/]+)\/source$/);
+    const deletionRoute=pathname==='/api/knowledge/jobs/delete';
     const termRoute=pathname==='/api/knowledge/skill-terms'||pathname.startsWith('/api/knowledge/skill-terms/');
     const qualityRoute=['/api/knowledge/quality','/api/knowledge/quality/history','/api/knowledge/quality/state'].includes(pathname);
     const sourceRoute=['/api/knowledge/source-data','/api/knowledge/source-data/detail'].includes(pathname);
+    const dedupRoute=['/api/knowledge/dedup','/api/knowledge/dedup/sources'].includes(pathname);
     const processingRoute=['/api/knowledge/processing','/api/knowledge/processing/detail','/api/knowledge/processing/run','/api/knowledge/processing/status','/api/knowledge/processing/transfer'].includes(pathname);
-    if(!['/api/knowledge/status','/api/knowledge/datasets'].includes(pathname)&&!match&&!termRoute&&!qualityRoute&&!sourceRoute&&!processingRoute)return false;
+    if(!['/api/knowledge/status','/api/knowledge/datasets'].includes(pathname)&&!match&&!termRoute&&!qualityRoute&&!sourceRoute&&!processingRoute&&!dedupRoute&&!deletionRoute)return false;
     const json=(code,data)=>{res.writeHead(code,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});res.end(JSON.stringify(data));};
     try{
       if(termRoute){json(410,{error:'新技术词候选审核模块已移除',code:'FEATURE_REMOVED'});return true;}
       if(req.headers.origin){const url=new URL(req.headers.origin);if(url.protocol!=='http:'||!['localhost','127.0.0.1'].includes(url.hostname))throw new Error('仅允许本机控制台');}
+      if(deletionRoute){
+        if(req.method==='GET'){json(200,deletions.preview(new URL(req.url,'http://localhost').searchParams.get('key')));return true;}
+        if(req.method!=='POST'){json(405,{error:'仅支持GET或POST'});return true;}
+        if(req.headers['sec-fetch-site']==='cross-site'||!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))throw Error('请从本机控制台删除岗位');
+        let body='';for await(const chunk of req){body+=chunk;if(body.length>2048)throw Error('删除请求过大');}
+        const result=await deletions.remove(JSON.parse(body||'{}'));json(result.status==='cleanup_pending'?202:200,result);return true;
+      }
+      if(dedupRoute){
+        if(req.method!=='GET'){json(405,{error:'仅支持GET'});return true;}
+        const input=Object.fromEntries(new URL(req.url,'http://localhost').searchParams);
+        if(pathname.endsWith('/sources')&&!input.key){json(400,{error:'需要原岗位或主记录 key'});return true;}
+        json(200,await store.dedup(input.key,input));return true;
+      }
       if(processingRoute){
         if(pathname.endsWith('/run')||pathname.endsWith('/transfer')){
           if(req.method!=='POST'){json(405,{error:'仅支持POST'});return true;}
@@ -27,7 +44,7 @@ export function createKnowledgeHandler(dataDir){
         }else{
           if(req.method!=='GET'){json(405,{error:'仅支持GET'});return true;}
           const input=Object.fromEntries(new URL(req.url,'http://localhost').searchParams);
-          json(200,pathname.endsWith('/status')?{run:await processing.status()}:pathname.endsWith('/detail')?await processing.detail(input):await processing.list(input));
+          json(200,pathname.endsWith('/status')?await processing.automaticStatus():pathname.endsWith('/detail')?await processing.detail(input):await processing.list(input));
         }return true;
       }
       if(sourceRoute){
@@ -53,4 +70,5 @@ export function createKnowledgeHandler(dataDir){
       else json(200,{catalog:'knowledge-v1',datasets:await store.catalog({synchronize:false})});
     }catch(error){json(400,{error:String(error.message).slice(0,300)});}return true;
   };
+  handler.processing=processing;return handler;
 }

@@ -1,3 +1,5 @@
+import {normalizeEmployment} from '../job_collector_ui/public/job-dimensions.js';
+export {normalizeEmployment};
 import {parseOriginalSalary} from './job_salary_parser.mjs';
 const text=value=>String(value??'').trim();
 const pattern=parts=>new RegExp(parts.join('|'),'i');
@@ -53,10 +55,6 @@ export const skillRules = [
 ];
 
 export function normalizeEmploymentType(value) {
-  const raw = text(value);
-  if (/实习/.test(raw)) return '实习';
-  if (/兼职|临时|小时|日结/.test(raw)) return '兼职/临时';
-  if (/全职|社会招聘|校园招聘/.test(raw)) return '全职';
-  return '未明确';
+  return normalizeEmployment(value).employment_tags.join('＋');
 }
 

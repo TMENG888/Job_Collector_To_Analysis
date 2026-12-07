@@ -1,3 +1,4 @@
+import {employmentTags,dimensionValues,matchesDimension} from './job-dimensions.js';
 // Shared by report generation and the interactive browser cohort explorer.
 export function cityName(value) {
   return String(value || '').trim().split(/[|、,，/]/)[0].split(/[-—·]/)[0].replace(/市$/, '') || '未明确';
@@ -44,7 +45,7 @@ export function summarizeCohort(rows) {
   return { count: rows.length, salary_count: salaries.length, salary: { median: quantile(salaries, .5), p25: quantile(salaries, .25), p75: quantile(salaries, .75) },
     skills: labelFrequency(cloudRows, 'skills'), tasks: labelFrequency(cloudRows, 'tasks'), business_domains: labelFrequency(cloudRows, 'domains'),semantic_sample_rows:cloudRows.length,
     industries, company_count: companies.size, industry_known_companies: knownCompanies, industry_coverage: companies.size ? knownCompanies / companies.size : 0,
-    employment_types: [...new Set(rows.map((r) => r.employment_type))].map((name) => ({ name, count: rows.filter((r) => r.employment_type === name).length })),
+    employment_types: labelFrequency(rows.map(r=>({...r,employment_tags:employmentTags(r)})),'employment_tags'),
   };
 }
 
@@ -54,18 +55,18 @@ export function experienceCohorts(rows) {
 
 export const cohortFilterFields = ['city', 'experience', 'education', 'company_size', 'employment_type'];
 export function cohortConditionValue(row, field) {
+  if(['experience','employment_type'].includes(field))return dimensionValues(row,field).join('＋');
   const value = String(row[field] ?? '').normalize('NFKC').trim();
   return field === 'city' ? cityName(value) : value || '未明确';
 }
 export function filterCohort(rows, profile, exceptField = '') {
   return rows.filter(row => cohortFilterFields.every(field => field === exceptField ||
-    !profile[field] || cohortConditionValue(row, field) === profile[field]));
+    !profile[field] || (['experience','employment_type'].includes(field)?matchesDimension(row,field,profile[field]):(Array.isArray(profile[field])?profile[field]:[profile[field]]).includes(cohortConditionValue(row,field)))));
 }
 export function cohortFilterOptions(rows, profile, field) {
   const counts = new Map();
   for (const row of filterCohort(rows, profile, field)) {
-    const value = cohortConditionValue(row, field);
-    counts.set(value, (counts.get(value) || 0) + 1);
+    for(const value of field==='employment_type'?employmentTags(row):[cohortConditionValue(row,field)])counts.set(value,(counts.get(value)||0)+1);
   }
   return [...counts].map(([value, count]) => ({ value, count })).sort((a,b) => a.value.localeCompare(b.value,'zh-CN'));
 }

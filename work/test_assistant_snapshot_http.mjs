@@ -9,7 +9,10 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const base='http://127.0.0.1:'+server.address().port;
 try{
   assert.deepEqual(await(await fetch(base+'/api/assistant/snapshot')).json(),status);
-  assert.deepEqual((await(await fetch(base+'/api/assistant/context?summary=1')).json()).snapshot,status);
+  const context=await fetch(base+'/api/assistant/context?summary=1');
+  assert.equal(context.headers.get('x-job-assistant-node-capabilities'),'node-capabilities-v1');
+  assert.equal(context.headers.get('x-job-assistant-user-tasks'),'user-tasks-v1');
+  assert.deepEqual((await context.json()).snapshot,status);
   const post=(body,origin)=>fetch(base+'/api/assistant/snapshot',{method:'POST',headers:{'content-type':'application/json',...(origin?{origin}:{})},body:JSON.stringify(body)});
   let response=await post({action:'refresh'});assert.equal(response.status,202);assert.equal((await response.json()).status,'queued');assert.equal(refreshed,1);
   response=await post({action:'refresh',threshold_percent:0});assert.equal(response.status,400);assert.equal(refreshed,1);

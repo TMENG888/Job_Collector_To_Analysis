@@ -10,7 +10,7 @@ import {jointSemanticStatus} from '../job_collector_ui/public/insight-semantic.j
 
 const role='应用开发',inputFile='kb://task/recovery-test';
 const example={title:role,duties:'负责应用开发和维护',reason:'交付应用'};
-const schema=validateAnnotationSchema({schema_version:'job-annotation-schema-v2',role,definition:'应用开发与维护',classification:{include:['应用开发'],exclude:['销售'],review:['信息不足'],positive_examples:[example,example],negative_examples:[example,example]},semantics:Object.fromEntries(['skills','tasks'].map(k=>[k,{definition:k,include:['原文'],exclude:['推测'],normalization:[]}])),retrieval:{title_keywords:['应用开发','软件开发'],duty_keywords:['应用开发','软件开发'],adjacent_keywords:[]}},role);
+const schema=validateAnnotationSchema({schema_version:'job-annotation-schema-v2',role,definition:'应用开发与维护',classification:{include:['应用开发'],exclude:['销售'],review:['信息不足'],positive_examples:[example,example],negative_examples:[example,example]},semantics:Object.fromEntries(['skills','tasks'].map(k=>[k,{definition:k,include:['原文'],exclude:['推测'],normalization:[]}])),retrieval:{skill_keywords:['接口设计'],title_keywords:['应用开发','软件开发'],duty_keywords:['应用开发','软件开发'],adjacent_keywords:[]}},role);
 const document={id:'original-schema',schema,sha256:schemaHash(schema)};
 const rows=Array.from({length:120},(_,i)=>({job_name:`应用开发${i}`,company_name:'公司'+i,job_description:`岗位职责：负责应用开发、接口研发和质量保障，完成编号${i}项目的上线交付与维护，建立开发规范和日志排查流程。任职要求：熟悉Python，理解数据库技术与接口设计，具备独立解决复杂问题的能力。`,knowledge_key:'K'+i}));
 const credentials={status:async()=>({configured:true}),load:async()=>'fake-local-key'};
@@ -19,7 +19,7 @@ const usage={prompt_tokens:100,completion_tokens:30,total_tokens:130};
 const cost=(100*.8+30*2.7)/1e6;
 function output(options,{invalid=false,malformed=false}={}){
   const request=JSON.parse(options.body),jobs=JSON.parse(request.messages[1].content).jobs;
-  const labels=jobs.map(job=>({id:job.id,label:Number(job.title.match(/\d+$/)[0])%2?'include':'exclude',evidence_id:job.classification_evidence_options[0].id,skills:[],tasks:[]}));
+  const labels=jobs.map(job=>({id:job.id,label:Number(job.title.match(/\d+$/)[0])%2?'include':'exclude',evidence_id:job.classification_evidence_options[0].id,skills:[],tasks:[],typed_spans:{skills:[],tasks:[],education:[],experience:[],qualities:[],limitations:[]}}));
   if(invalid){labels[0]['include|exclude|review']=labels[0].label;delete labels[0].label;}
   return {ok:true,json:async()=>({usage,choices:[{finish_reason:'stop',message:{content:malformed?'broken JSON':JSON.stringify({labels})}}]})};
 }
@@ -113,7 +113,7 @@ test('legacy run migrates saved labels and last invalid response without paying 
   const run=await f.start();await settled(f.service,run.id);const runDir=path.join(f.directory,run.id);
   await fs.unlink(path.join(runDir,'checkpoint.json'));
   const selection=JSON.parse(await fs.readFile(path.join(runDir,'sampling.json'),'utf8'));delete selection.semanticSourceKeys;await fs.writeFile(path.join(runDir,'sampling.json'),JSON.stringify(selection));
-  await fs.writeFile(path.join(runDir,'responses','3.json'),JSON.stringify({usage,finishReason:'stop',content:JSON.stringify({labels:[{id:'1','include|exclude|review':'include',evidence_id:'D1',skills:[],tasks:[]}]})}));
+  await fs.writeFile(path.join(runDir,'responses','3.json'),JSON.stringify({usage,finishReason:'stop',content:JSON.stringify({labels:[{id:'1','include|exclude|review':'include',evidence_id:'D1',skills:[],tasks:[],typed_spans:{skills:[],tasks:[],education:[],experience:[],qualities:[],limitations:[]}}]})}));
   const state=JSON.parse(await fs.readFile(path.join(runDir,'state.json'),'utf8'));Object.assign(state,{requestsStarted:3,requestsCompleted:3,promptTokens:300,completionTokens:90,totalTokens:390,costEstimate:3*cost});delete state.usageRecordedThrough;await fs.writeFile(path.join(runDir,'state.json'),JSON.stringify(state));
   let resumedCalls=0;const restored=createInsightSupervised(f.dir,{...f.options,readRows:async()=>{throw Error('cannot reselect legacy run');},fetcher:async(_url,options)=>{resumedCalls++;assert.match(JSON.parse(options.body).messages.at(-1).content,/上次响应/);return {ok:false,status:401};}});
   await restored.resume(run.id,{confirmed:true});const result=await settled(restored,run.id);

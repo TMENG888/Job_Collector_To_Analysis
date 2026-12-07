@@ -17,7 +17,8 @@ import {collectionChannelAvailable,collectionChannelPauseReason,assertDirectHttp
 import {createPoliteHttpClient} from './polite_http_client.mjs';
 import {retainedChannelErrors,isConditionScopedStop,readCollectionRound,filterCollectionCombinations} from './task_collection_config.mjs';
 import {loadShixiDetailCache,reuseShixiDetails} from './collection_concurrency.mjs';
-import {createChannelScheduler,exposeChannelScheduler} from './collection_channel_scheduler.mjs';
+import {createChannelScheduler,exposeChannelScheduler,relayChannelScheduler} from './collection_channel_scheduler.mjs';
+import {channelCheckpoint,channelRequest,requestTaskPause,isTaskPauseRequested} from './collection_channel_pause.mjs';
 import {updateChannelManifest} from './channel_manifest_store.mjs';
 import {consumeChannelVerificationRetry} from './channel_verification_state.mjs';
 import {YieldWindow,yieldNote} from './collection_yield.mjs';
@@ -30,6 +31,7 @@ import {channelErrorDiagnostic} from './channel_collection_diagnostics.mjs';
 import {jsonRequestBody} from './json_request_body.mjs';
 import {nativeTaskCounts,writeNativeChannelRows} from './collector_native_sink.mjs';
 import {createCollectorProgressSink} from './collector_progress_sink.mjs';
+import {createDurableCollectorSink} from './collector_durable_sink.mjs';
 import {jobonlineDetailSettled,hasJobonlineDetail} from './jobonline_details.mjs';
 import {collectionRequestProfile} from './collection_channel_profiles.mjs';
 import {zhaopinSessionCheckpointPath,validateZhaopinSessionCheckpoint} from './zhaopin_session_checkpoint.mjs';
@@ -60,7 +62,8 @@ const collectedAt = new Date().toISOString();
 const directHttpRequest=createPoliteHttpClient({stateDir:process.env.JOB_HTTP_RATE_DIR||path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../ui_data/http_rate_limits'),minimumIntervalMs:config.request?.minimumIntervalMs,jitterMs:config.request?.jitterMs,attempts:config.request?.attempts});
 // Restore configured shared pacing from the successful HTTP collector. Long
 // voluntary burst rests are opt-in; actual website verification/cooldowns remain.
-const zhaopinRequest=createPoliteHttpClient({stateDir:process.env.JOB_HTTP_RATE_DIR||path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../ui_data/http_rate_limits'),...collectionRequestProfile('zhaopin',config.request)});
+const zhaopinHttp=createPoliteHttpClient({stateDir:process.env.JOB_HTTP_RATE_DIR||path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../ui_data/http_rate_limits'),...collectionRequestProfile('zhaopin',config.request)});
+const zhaopinRequest=Object.assign((...args)=>channelRequest(()=>zhaopinHttp(...args)),{penalize:zhaopinHttp.penalize});
 const userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const pendingOutputs = [];
@@ -108,7 +111,7 @@ function safeName(value) {
 }
 
 async function request(url, options = {}) {
-  return directHttpRequest(url,{...options,headers:{'user-agent':userAgent,'accept-language':'zh-CN,zh;q=0.9',...options.headers}});
+  return channelRequest(()=>directHttpRequest(url,{...options,headers:{'user-agent':userAgent,'accept-language':'zh-CN,zh;q=0.9',...options.headers}}));
 }
 
 async function mapLimit(items, limit, fn) {
@@ -377,9 +380,20 @@ async function collect51job(keyword, city) {
       if(Array.isArray(old.records))await writeJsonAtomic(checkpointPath,{task_id:config.task_id,records:old.records,total:old.total,completed:old.total===0||old.records.length>=Number(old.total),migrated:true});
     }catch(error){if(error.code!=='ENOENT')throw error;}
   }
-  let result;
-  try { result=await collect51Records(keyword,city,{checkpointPath,request:config.request,maxPages:config.platforms.job51.maxPages||100,maxRows:Number(config.platforms.job51.maxRows)||Infinity}); }
-  catch(error) { error.partialRows=normalize51Records(error.records||[],keyword,city,error.total||0,{htmlToText,collectedAt}); throw error; }
+  const progress=process.env.JOB_COLLECTOR_NATIVE_STORE==='1'?await createDurableCollectorSink({
+    file:path.join(checkpointDir,'入库队列','job51.json'),taskId:currentTaskId,channel:'job51',
+    write:rows=>writeNativeChannelRows(outputDir,currentTaskId,rows)
+  }):null;
+  let result,collectionError;
+  try { result=await collect51Records(keyword,city,{checkpointPath,request:config.request,maxPages:config.platforms.job51.maxPages||100,maxRows:Number(config.platforms.job51.maxRows)||Infinity,
+    checkProgress:()=>progress?.check(),
+    onProgress:async p=>{if(progress)await progress.append(normalize51Records(p.records,keyword,city,p.total,{htmlToText,collectedAt}),{replay:p.replay});}
+  }); }
+  catch(error) { collectionError=error;error.partialRows=normalize51Records(error.records||[],keyword,city,error.total||0,{htmlToText,collectedAt}); throw error; }
+  finally {
+    try{await progress?.close();}
+    catch(error){if(collectionError)collectionError.ingestionError=error.message;else{error.partialRows=normalize51Records(result?.records||[],keyword,city,result?.total||0,{htmlToText,collectedAt});throw error;}}
+  }
   await writeJsonAtomic(comboFile('前程无忧',keyword,city.name),{task_id:config.task_id,keyword,city,...result});
   return normalize51Records(result.records,keyword,city,result.total,{htmlToText,collectedAt});
 }
@@ -516,7 +530,7 @@ if(requestedRound||process.env.JOB_STRUCTURED_ROUND_ONLY==='jobonline')manifest.
 if(previousManifest?.platforms?.nowcoder)manifest.platforms.nowcoder={...previousManifest.platforms.nowcoder};
 let resourcePaused=false,outputPaused=false;
 const interviewRun=config.interviews?.enabled&&!requestedRound&&process.env.JOB_COLLECTOR_YIELD_RECOVERY!=='1'
-  ?collectNowcoderInterviews({taskId:currentTaskId,outputDir,settings:config.interviews,onEvent:message=>console.log(message),shouldStop:()=>resourcePaused||outputPaused}).catch(error=>{
+  ?collectNowcoderInterviews({taskId:currentTaskId,outputDir,settings:config.interviews,onEvent:message=>console.log(message),shouldStop:()=>resourcePaused||outputPaused||isTaskPauseRequested()}).catch(error=>{
     if(error.code==='RESOURCE_PRESSURE')resourcePaused=true;
     else if(collectionExitCode(error)===42)outputPaused=true;
     console.error(`[面经流程] 独立通道异常：${error.message}`);
@@ -529,7 +543,7 @@ const interviewRun=config.interviews?.enabled&&!requestedRound&&process.env.JOB_
 // 「通道没坏但永远不跑」全靠翻配置才看得出来。
 if(config.platforms?.nowcoder)console.log(`[牛客岗位] 通道${config.nowcoder?.enabled?'开启':'关闭'}：分类 ${config.nowcoder?.careerJobIds?.length||0} × 类型 ${config.nowcoder?.recruitTypes?.length||0} ＋ 关键词 ${config.nowcoder?.keywords?.length||0} ＋ 城市 ${config.nowcoder?.cities?.length||0}；预算 ${config.nowcoder?.maxRequests??0}（${config.nowcoder?.requestBudgetMode||'custom'}）${config.nowcoder?.enabled?'':'；如需采集请在任务公开渠道配置里开启'}`);
 const nowcoderJobRun=config.nowcoder?.enabled
-  ?collectNowcoderJobs({taskId:currentTaskId,outputDir,settings:config.nowcoder,onEvent:message=>console.log(message),shouldStop:()=>resourcePaused||outputPaused}).catch(error=>{
+  ?collectNowcoderJobs({taskId:currentTaskId,outputDir,settings:config.nowcoder,onEvent:message=>console.log(message),shouldStop:()=>resourcePaused||outputPaused||isTaskPauseRequested()}).catch(error=>{
     if(error.code==='RESOURCE_PRESSURE')resourcePaused=true;
     else if(collectionExitCode(error)===42)outputPaused=true;
     console.error(`[牛客岗位] 独立通道异常：${error.message}`);
@@ -541,6 +555,7 @@ const initialPlatforms=enabledPlatforms.filter(platform=>(!requestedRound||reque
 const attemptedPlatforms=new Set();
 const scheduler=createChannelScheduler({platforms:enabledPlatforms,initial:initialPlatforms,limit:enabledPlatforms.length,
   shouldStop:()=>resourcePaused||outputPaused,
+  onStop:requestTaskPause,
   onState:(platform,entry)=>{if(process.connected)process.send({type:'channel-state',platform,entry},()=>{});},
   run:async (platform,{restart=false}={})=>{
   restart=restart||process.env.JOB_COLLECTION_RESUME_PLATFORM===platform;
@@ -613,6 +628,7 @@ const scheduler=createChannelScheduler({platforms:enabledPlatforms,initial:initi
   channel: for (const [comboIndex,{keyword,city}] of combinations.entries()) {
       if(resourcePaused||outputPaused)break channel;
       try {
+        await channelCheckpoint();
         await assertCollectorResources(1024**3);
         const result = await collectors[platform](keyword, city);
         rows.push(...result);
@@ -625,6 +641,10 @@ const scheduler=createChannelScheduler({platforms:enabledPlatforms,initial:initi
       } catch (error) {
         if(error.partialRows) rows.push(...error.partialRows);
         else rows.push(...await savedPublicRows(platform,keyword,city));
+        if(error.code==='TASK_PAUSED'){
+          scheduling={reason:'user_paused',remaining:combinations.slice(comboIndex),at:new Date().toISOString()};
+          console.log(`[平滑暂停] ${platform}：已保存当前结果，未完成详情保留断点`);break channel;
+        }
         if(error.code==='RESOURCE_PRESSURE')resourcePaused=true;
         else if(collectionExitCode(error)===42)outputPaused=true;
         const stopChannel=Boolean(error.stopChannel)&&!isConditionScopedStop(error);
@@ -663,7 +683,7 @@ const scheduler=createChannelScheduler({platforms:enabledPlatforms,initial:initi
 }});
 const detachControl=exposeChannelScheduler(scheduler);
 console.log(`[渠道调度] ${initialPlatforms.length} 个平台独立并行；同站限速保留，异常只暂停对应渠道`);
-const outcomes=await scheduler.start();detachControl();
+const outcomes=await scheduler.start();
 const interviewOutcome=await interviewRun;
 if(interviewOutcome?.status==='blocked')console.log('[面经流程] 牛客通道已停止；不阻断其他岗位渠道，详情见面经进度');
 const nowcoderJobOutcome=await nowcoderJobRun;
@@ -681,6 +701,7 @@ if(config.nowcoder?.enabled){
 }
 for(const outcome of new Map(outcomes.map(outcome=>[outcome.item,outcome])).values())if(outcome.error){
   const error=outcome.error;
+  if(error.code==='TASK_PAUSED')continue;
   if(error.code==='RESOURCE_PRESSURE')resourcePaused=true;
   if(collectionExitCode(error)===42)outputPaused=true;
   manifest.platforms[outcome.item]={rows:manifest.platforms[outcome.item]?.rows||0,errors:[{error:String(error.stack||error),code:error.code||'collection_error',stopChannel:true}]};
@@ -690,7 +711,7 @@ for(const outcome of new Map(outcomes.map(outcome=>[outcome.item,outcome])).valu
 
 // 资源/输出暂停也必须落盘本轮已完成的成果（例如牛客岗位整通道、已完成渠道的增量），
 // 否则暂停分支会把 manifest 里的新记录连同渠道文件一起丢掉：只在最后改写退出码。
-const pausedThisRun=resourcePaused||outputPaused;
+const pausedThisRun=resourcePaused||outputPaused||isTaskPauseRequested();
 if(pausedThisRun){
   await writeJsonAtomic(path.join(outputDir,'采集资源暂停状态.json'),{task_id:config.task_id,paused:true,at:new Date().toISOString(),platforms:manifest.platforms,pending_outputs:pendingOutputs,note:'资源或输出异常；原汇总与未处理渠道文件保持不变，处理后续采'});
 }
@@ -725,9 +746,15 @@ else if(Object.values(manifest.platforms).some(p=>(p.errors||[]).some(errorBlock
 // Exploration may temporarily defer a promising tail. Do not silently drop it:
 // revisit once, after other channels/conditions have had a chance to run.
 if(!pausedThisRun && deferredCombos.size && !pendingOutputs.length && process.env.JOB_COLLECTOR_YIELD_RECOVERY!=='1') {
+  detachControl();
   console.log('[低收益补采] 首轮探索结束，自动恢复暂缓断点；本轮不再因重复率提前截断列表，已成功详情继续复用');
-  const recovery=spawn(process.execPath,[fileURLToPath(import.meta.url),configPath,outputDir],{env:{...process.env,JOB_COLLECTOR_YIELD_RECOVERY:'1',JOB_COLLECTOR_BLOCKED_POLICY:process.env.JOB_COLLECTOR_BLOCKED_POLICY||'retry',...(jobonlineBudget?{JOB_JOBONLINE_ROUND_BUDGET:JSON.stringify({...jobonlineBudget,task_id:currentTaskId})}:{})},windowsHide:true,stdio:'inherit'});
-  const code=await new Promise((resolve,reject)=>{recovery.once('error',reject);recovery.once('close',value=>resolve(value??44));});
-  process.exitCode=code;
+  const recovery=spawn(process.execPath,[fileURLToPath(import.meta.url),configPath,outputDir],{env:{...process.env,JOB_COLLECTOR_YIELD_RECOVERY:'1',JOB_COLLECTOR_BLOCKED_POLICY:process.env.JOB_COLLECTOR_BLOCKED_POLICY||'retry',...(jobonlineBudget?{JOB_JOBONLINE_ROUND_BUDGET:JSON.stringify({...jobonlineBudget,task_id:currentTaskId})}:{})},windowsHide:true,stdio:['inherit','inherit','inherit','ipc']});
+  const detachRecovery=relayChannelScheduler(recovery);
+  try{process.exitCode=await new Promise((resolve,reject)=>{recovery.once('error',reject);recovery.once('close',value=>resolve(value??44));});}
+  finally{detachRecovery();}
 }
+}
+detachControl();
+if(isTaskPauseRequested()&&!resourcePaused&&!outputPaused&&!pendingOutputs.length){
+  console.log('[平滑暂停完成] 在途请求已结束，数据与断点已保存');process.exitCode=0;
 }

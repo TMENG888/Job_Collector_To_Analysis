@@ -8,7 +8,7 @@ import {assistantClassificationVersion} from './assistant_classification_cache.m
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 function version(models=[]){
   const hash=createHash('sha256').update(assistantClassificationVersion(models));
-  for(const name of ['job_decision_assistant.mjs','job_data_admission.mjs','job_salary_parser.mjs','resume_job_fit.mjs','assistant_index_worker.mjs'])hash.update(fsSync.readFileSync(new URL(name,import.meta.url)));
+  for(const name of ['job_decision_assistant.mjs','job_data_admission.mjs','job_salary_parser.mjs','resume_job_fit.mjs','assistant_index_worker.mjs','../job_collector_ui/public/job-dimensions.js'])hash.update(fsSync.readFileSync(new URL(name,import.meta.url)));
   return hash.digest('hex');
 }
 export async function readAssistantIndexSnapshot(directory,revision,scope,{models=[]}={}){

@@ -57,6 +57,36 @@ export async function job51NextPageState(page){
   await waitWebsiteClient(page,'job51');
   return Boolean(await next.isEnabled());
 }
+export async function clickJob51Next(page,{actionTimeoutMs=5000}={}){
+  const next=page.locator('.btn-next');
+  // Close ordinary hover menus through normal input. Never hide overlays,
+  // force-click, or dismiss a verification/login challenge.
+  for(let attempt=0;attempt<2;attempt++){
+    await guard(page);
+    try{
+      await page.mouse.move(8,8);
+      await page.keyboard.press('Escape');
+      await next.evaluate(el=>el.scrollIntoView({block:'center',inline:'center',behavior:'instant'}));
+      await guard(page);
+      // Trial action tests pointer hit targets without sending a page request.
+      await next.click({trial:true,timeout:actionTimeoutMs});
+      await guard(page);
+      break;
+    }catch(error){
+      await guard(page);
+      if(!/intercepts pointer events|Timeout|timeout/i.test(error.message||''))throw error;
+      if(attempt===1)throw new ChannelError('前程无忧翻页按钮被浮层遮挡或未能就绪；未完成翻页，已保留当前断点','page_interaction_blocked');
+      // A sticky filter can cover the pagination after automatic scrolling.
+      // Reposition the page and retry the action once, not the API request.
+      await page.mouse.move(8,8);
+      await page.keyboard.press('Escape');
+    }
+  }
+  // Once a real click is attempted, never repeat it in this call: its outcome
+  // may be uncertain. The response listener and checkpoint decide progress.
+  try{await next.click({timeout:actionTimeoutMs,noWaitAfter:true});}
+  catch(error){await guard(page);if(/intercepts pointer events|Timeout|timeout/i.test(error.message||''))throw new ChannelError('前程无忧翻页点击未完成；保留断点待复核','page_interaction_blocked');throw error;}
+}
 export async function job51SessionPage(page,pageNo,{timeoutMs=30000,method='client'}={}) {
   await guard(page);let resolveResponse,rejectResponse,timer;
   const received=new Promise((resolve,reject)=>{resolveResponse=resolve;rejectResponse=reject});
@@ -73,7 +103,7 @@ export async function job51SessionPage(page,pageNo,{timeoutMs=30000,method='clie
     const useNext=method==='next'&&await job51NextPageState(page)!==null;
     const invocation=useNext?(async()=>{
       if(!await job51NextPageState(page))throw new ChannelError('前程无忧下一页当前不可用，保留断点待复核','pagination_stalled');
-      await page.locator('.btn-next').click({timeout:5000});
+      await clickJob51Next(page);
     })():page.evaluate(({operation,pageNo})=>{
       const vm=[...document.querySelectorAll('*')].map(e=>e.__vue__).find(x=>x?.$options?.name==='PCSearch'&&typeof x.getSearch==='function');
       if(!vm)return {ok:false,message:'前程无忧页面 API 客户端未加载，不能安全生成新请求',code:'client_unavailable'};

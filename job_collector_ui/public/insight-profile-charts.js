@@ -1,3 +1,4 @@
+import {employmentTags} from './job-dimensions.js';
 import {renderKeywordWordCloud,wordCloudTerms} from './insight-wordcloud.js';
 import {cohortConditionValue,cohortSalaryStatistics} from './insight-cohorts.js';
 import {fitSkillSalaryIncrements} from './skill-salary-increments.js';
@@ -7,19 +8,23 @@ const colors=['#117d70','#39a999','#658bc4','#9171b5','#dc9d50','#cf788d','#a3af
 
 export function renderProfileCloud(items,title,industry=false) {
   const terms=(items||[]).map(item=>({...item,score:Number(industry?item.share??item.count:item.count)})).filter(item=>item.score>0);
-  return renderKeywordWordCloud(wordCloudTerms(terms,50),{title,summary:industry?'字号按公司行业占比加权':'字号按岗位覆盖频次加权，同一岗位同一标签只计一次',
-    detailFor:word=>industry?`${word.name}；公司行业占比 ${(Number(word.share??0)*100).toFixed(1)}%`:`${word.name}；${word.count} 条岗位${word.rate==null?'':`；覆盖 ${(word.rate*100).toFixed(1)}%`}`});
+  const keywordView=!industry&&terms.some(t=>t.keyword_version);
+  const note=keywordView?'<p class="insight-card-caption">同一岗位同一关键词只计一次，字号表示岗位覆盖数；提及不等于必需条件。</p>':'';
+  const detail=keywordView?`<details class="keyword-evidence"><summary>查看关键词、岗位数与原文</summary><div class="table-scroll"><table class="insight-table"><caption class="sr-only">${escape(title)}的关键词统计依据</caption><thead><tr><th scope="col">关键词</th><th scope="col">岗位数</th><th scope="col">原文示例</th></tr></thead><tbody>${terms.slice(0,30).map(t=>`<tr><th scope="row">${escape(t.name)}</th><td>${t.count}</td><td>${escape(t.evidence?.[0]?.quote||'暂无原文')}</td></tr>`).join('')}</tbody></table></div></details>`:'';
+  return note+renderKeywordWordCloud(wordCloudTerms(terms,industry?50:30),{title,summary:industry?'字号按公司行业占比加权':'字号按岗位覆盖频次加权，同一岗位同一关键词只计一次；出现频次不等于必需条件',
+    detailFor:word=>industry?`${word.name}；公司行业占比 ${(Number(word.share??0)*100).toFixed(1)}%`:`${word.name}；${word.count} 条岗位${word.rate==null?'':`；覆盖 ${(word.rate*100).toFixed(1)}%`}${word.evidence?.[0]?.quote?`；原文：${word.evidence[0].quote}`:''}`})+detail;
 }
 
 export function distribution(rows,field,limit=6) {
   const counts=new Map();
-  for(const row of rows){const name=field==='city'?cohortConditionValue(row,field):insightConditionValue(row,field);counts.set(name,(counts.get(name)||0)+1);}
+  for(const row of rows){const names=field==='employment_type'?employmentTags(row):[field==='city'?cohortConditionValue(row,field):insightConditionValue(row,field)];for(const name of names)counts.set(name,(counts.get(name)||0)+1);}
   const ranked=[...counts].map(([name,count])=>({name,count})).sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name,'zh-CN'));
   if(ranked.length<=limit)return ranked;
   return [...ranked.slice(0,limit),{name:'其他（剩余类别）',count:ranked.slice(limit).reduce((sum,row)=>sum+row.count,0)}];
 }
 export function renderDonut(rows,field,title) {
   if(!rows.length)return '<p class="empty">当前条件没有岗位样本</p>';
+  if(field==='employment_type')return `<ul class="employment-distribution" aria-label="${escape(title)}">${distribution(rows,field).map(row=>`<li><span>${escape(row.name)}</span><meter min="0" max="${rows.length}" value="${row.count}" aria-label="${escape(row.name)}"></meter><span>${row.count} 条 · ${(row.count/rows.length*100).toFixed(1)}%</span></li>`).join('')}</ul>`;
   const groups=distribution(rows,field),total=rows.length,r=72,circumference=2*Math.PI*r;
   let offset=0;
   const rings=groups.map((row,i)=>{
@@ -45,12 +50,12 @@ export function renderSkillSalaryAssociations(rows) {
   const foundation=model.baseline_skills.length?model.baseline_skills.join(' + '):'未标注入模技术（不等于无技能）';
   const metrics=`公司分组验证：MAE ${k(model.metrics.mae_k)}，R² ${model.metrics.r2==null?'—':model.metrics.r2.toFixed(3)}；条件基线 MAE ${k(model.baseline_metrics.mae_k)}；有效薪资 ${model.sample_count} 条`;
   const table=model.positive_increment_publish?`<div class="table-scroll"><table class="insight-table"><thead><tr><th>技术</th><th>薪资样本（有／无标签）</th><th>相对基础组合月薪增量</th><th>增幅</th><th>基础＋该技术估计</th></tr></thead><tbody>${model.effects.map(e=>`<tr><td>${escape(e.name)}</td><td>${e.count}／${e.without_count}</td><td>${e.foundation?'基础组合已包含':e.delta_k<.005?'未检出正向增量':`+${k(e.delta_k)}`}</td><td>${e.delta_pct>=.005?`+${e.delta_pct.toFixed(2)}%`:'—'}</td><td>${k(e.estimated_salary_k)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="empty">技术增量模型在公司分组验证中未明显优于条件基线，暂不发布增量数值。</p>';
-  return `<p>基础技术组合：${escape(foundation)} · 原样本支持 ${model.baseline_support} 条 · 条件标准化基础月薪 ${k(model.baseline_salary_k)}</p><p class="profile-chart-note">${escape(metrics)}；${escape(model.method)}</p>${table}<p class="profile-chart-note">${escape(model.disclaimer)}技术项少于10条或无标签对照不足时不入模；最多展示20项常见技术。筛选条件变化会重新拟合，增量不能直接累计解释成个人涨薪。</p>`;
+  return `<p>基础技术组合：${escape(foundation)} · 原样本支持 ${model.baseline_support} 条 · 条件标准化基础月薪 ${k(model.baseline_salary_k)}</p>${table}`;
 }
 export function salaryExperienceGroups(rows) {
   const grouped=new Map();
   for(const row of rows){const name=insightConditionValue(row,'experience');if(!grouped.has(name))grouped.set(name,[]);grouped.get(name).push(row);}
-  return [...grouped].map(([name,items])=>({name,order:experienceGroups.indexOf(name)<6?experienceGroups.indexOf(name):Infinity,...cohortSalaryStatistics(items)}))
+  return [...grouped].map(([name,items])=>({name,order:experienceGroups.indexOf(name)>=0&&experienceGroups.indexOf(name)<5?experienceGroups.indexOf(name):Infinity,...cohortSalaryStatistics(items)}))
     .sort((a,b)=>a.order-b.order||a.name.localeCompare(b.name,'zh-CN'));
 }
 export function renderSalaryExperienceLine(rows) {

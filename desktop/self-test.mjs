@@ -25,7 +25,7 @@ export async function runSelfTest({app,createDesktop,runtime}) {
     check('trusted shell bridge',await desktop.window.webContents.executeJavaScript('typeof window.jobDesktop.command'),'function');
     check('trusted IPC version',(await desktop.window.webContents.executeJavaScript('window.jobDesktop.command("state")')).version,'0.2.0');
     check('workspace receives no host bridge',await desktop.workspace.webContents.executeJavaScript('typeof window.jobDesktop'),'undefined');
-    check('five desktop navigation items',await desktop.window.webContents.executeJavaScript('Array.from(document.querySelectorAll("[data-route]")).map(x=>x.dataset.route)'),['tasks','quality','insights','matching','assistant']);
+    check('module navigation removed',await desktop.window.webContents.executeJavaScript('Array.from(document.querySelectorAll("[data-route]")).map(x=>x.dataset.route)'),[]);
     check('retired browser controls absent',await desktop.window.webContents.executeJavaScript('!!document.querySelector("#browserChrome,#tools,#recruiterStart,[data-route=browser]")'),false);
     const {Menu}=await import('electron');
     const zoomMenu=id=>Menu.getApplicationMenu().getMenuItemById('workspace-zoom-'+id).click();
@@ -57,7 +57,6 @@ export async function runSelfTest({app,createDesktop,runtime}) {
       check(route+' rendered',await desktop.workspace.webContents.executeJavaScript('document.body.dataset.view'),route);
       check(route+' single navigation',await desktop.workspace.webContents.executeJavaScript('getComputedStyle(document.querySelector(".sidebar")).display'),'none');
       check(route+' fills workspace',await desktop.workspace.webContents.executeJavaScript('Math.round(document.querySelector("main").getBoundingClientRect().left)'),0);
-      await wait(()=>desktop.window.webContents.executeJavaScript('document.querySelector("[data-route='+route+']").classList.contains("active")'),'active '+route);
     }
     for(const name of ['browser','open','navigate','read','classify','models','recruiter-start','executeJavaScript']) {
       await assert.rejects(desktop.command(name));checks.push('retired IPC rejected: '+name);
@@ -117,27 +116,19 @@ export async function runLayoutTest({app,createDesktop,runtime}) {
       check('real scaled toolbar boundary '+factor,Math.round(await desktop.window.webContents.executeJavaScript('document.querySelector(".appbar").getBoundingClientRect().bottom')*factor),desktop.workspace.getBounds().y);
     }
     zoomMenu('reset');
-    for(const route of ['insights','tasks','quality','matching','assistant']) {
+    for(const route of ['assistant','tasks','quality','insights','matching']) {
       await desktop.command('workspace',{route});
-      await wait(()=>local.executeJavaScript('document.body.dataset.view==='+JSON.stringify(route)));
-      check('real '+route+' Web sidebar hidden',await local.executeJavaScript('getComputedStyle(document.querySelector(".sidebar")).display'),'none');
-      check('real '+route+' single-column grid',await local.executeJavaScript('getComputedStyle(document.querySelector(".shell")).gridTemplateColumns.trim().split(/\\s+/).length'),1);
-      check('real '+route+' title',await local.executeJavaScript('document.querySelector("#pageTitle").textContent'),{tasks:'采集任务',quality:'数据质量报告',insights:'岗位洞察',matching:'简历匹配',assistant:'求职助手'}[route]);
-      if(route==='quality'){
-        await wait(()=>local.executeJavaScript('!!document.querySelector("#qualityReport .quality-metrics")'));
-        check('real quality report loaded',await local.executeJavaScript('document.querySelectorAll("#qualityReport .quality-metrics strong").length'),4);
-      }
-      check('real '+route+' visible content',await local.executeJavaScript('document.querySelector("#'+route+'View").getBoundingClientRect().height>0'),true);
-      await wait(()=>desktop.state().workspaceStatus==='ready');
-      await wait(()=>desktop.window.webContents.executeJavaScript('document.querySelector("[data-route='+route+']").classList.contains("active")'));
-      check('real '+route+' active desktop tab',desktop.state().workspaceRoute,route);
-      await new Promise(resolve=>setTimeout(resolve,300));
-      try {await fs.writeFile(path.join(path.dirname(output),'live-'+route+'-layout.png'),(await local.capturePage(undefined,{stayHidden:true,stayAwake:true})).toPNG());}
-      catch(error){warnings.push(route+' screenshot unavailable: '+error.message);}
+      await wait(()=>local.executeJavaScript('document.body.dataset.view==="assistant"'));
+      check('legacy '+route+' resolves to conversation',await local.executeJavaScript('document.querySelector("#assistantView").getBoundingClientRect().height>0'),true);
+      check('legacy '+route+' has no Web navigation',await local.executeJavaScript('document.querySelectorAll(".sidebar [data-view]").length'),0);
     }
-    await local.executeJavaScript('document.body.classList.add("assistant-chat-page")');
-    check('real assistant CSS hides Web sidebar',await local.executeJavaScript('getComputedStyle(document.querySelector(".sidebar")).display'),'none');
-    check('real assistant CSS keeps one column',await local.executeJavaScript('getComputedStyle(document.querySelector(".shell")).gridTemplateColumns.trim().split(/\\s+/).length'),1);
+    check('shell has no module navigation',await desktop.window.webContents.executeJavaScript('document.querySelectorAll("[data-route]").length'),0);
+    await local.executeJavaScript('document.querySelector("#careerResultsToggle").click()');
+    check('on-demand result panel visible',await local.executeJavaScript('!document.querySelector("#careerResultPanel").hidden'),true);
+    await local.executeJavaScript('document.querySelector("#careerPanelClose").click()');
+    check('panel closes without losing composer',await local.executeJavaScript('document.querySelector("#careerResultPanel").hidden && !!document.querySelector("#assistantMessage")'),true);
+    check('business page horizontal fit',await local.executeJavaScript('document.documentElement.scrollWidth<=innerWidth'),true);
+    try{await fs.writeFile(path.join(path.dirname(output),'desktop-career-layout.png'),(await local.capturePage(undefined,{stayHidden:true,stayAwake:true})).toPNG());}catch(error){warnings.push('Native screenshot unavailable: '+error.message);}
     await assert.rejects(desktop.command('browser'));check('removed browser command rejected',desktop.state().mode,'workspace');check('no browser navigation',await desktop.window.webContents.executeJavaScript('!!document.querySelector("[data-route=browser],#browserChrome,#tools")'),false);
     exitCode=0;
   }catch(e){errors.push(e.stack);if(desktop)errors.push(JSON.stringify({mode:desktop.state().mode,workspaceRoute:desktop.state().workspaceRoute,visible:desktop.workspace.getVisible(),url:desktop.workspace.webContents.getURL(),bounds:desktop.workspace.getBounds()}));}

@@ -1,0 +1,44 @@
+name: career-hadoop
+services:
+  namenode:
+    image: apache/hadoop:3.4.1@sha256:69ffa97339aff768c4e6120c3fb27aa04c121402b1c8158408a5fb5be586a30e
+    hostname: namenode
+    user: '0:0'
+    entrypoint: [/bin/bash, /opt/bridge/entrypoint.sh, namenode]
+    environment:
+      HADOOP_HEAPSIZE_MAX: '512'
+      HADOOP_CONF_DIR: /tmp/career-hadoop-conf
+    ports: ['127.0.0.1:9871:9870']
+    volumes:
+      - ./entrypoint.sh:/opt/bridge/entrypoint.sh:ro
+      - ${CAREER_HADOOP_RUNTIME:?Set an E drive runtime directory}/namenode:/var/data
+      - ${CAREER_HADOOP_RUNTIME}/transfer:/transfer
+    mem_limit: 1g
+    restart: unless-stopped
+  datanode:
+    image: apache/hadoop:3.4.1@sha256:69ffa97339aff768c4e6120c3fb27aa04c121402b1c8158408a5fb5be586a30e
+    hostname: datanode
+    user: '0:0'
+    entrypoint: [/bin/bash, /opt/bridge/entrypoint.sh, datanode]
+    environment:
+      HADOOP_HEAPSIZE_MAX: '512'
+      HADOOP_CONF_DIR: /tmp/career-hadoop-conf
+    depends_on: [namenode]
+    volumes:
+      - ./entrypoint.sh:/opt/bridge/entrypoint.sh:ro
+      - ${CAREER_HADOOP_RUNTIME}/datanode:/var/data
+    mem_limit: 1g
+    restart: unless-stopped
+  spark:
+    image: apache/spark:3.5.6@sha256:599722640c8a42ff5ecca329a3faa5371b3bd5c752b320776d5cdd1eed3441ac
+    hostname: spark
+    user: '0:0'
+    profiles: [batch]
+    entrypoint: [/opt/spark/bin/spark-submit]
+    command: ['--master', 'local[2]', '--driver-memory', '2g', '--conf', 'spark.local.dir=/spark-work', /opt/bridge/etl.py]
+    volumes:
+      - ./etl.py:/opt/bridge/etl.py:ro
+      - ./query_increment.py:/opt/bridge/query_increment.py:ro
+      - ${CAREER_HADOOP_RUNTIME}/spark-work:/spark-work
+      - ${CAREER_HADOOP_RUNTIME}/transfer:/transfer
+    mem_limit: 4g

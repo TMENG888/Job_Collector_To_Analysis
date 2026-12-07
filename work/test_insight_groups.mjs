@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {provinceName,experienceGroup,companySizeGroup,educationGroup,filterInsightCohort,insightFilterOptions,companyRecruitingRanking} from '../job_collector_ui/public/insight-groups.js';
+import {provinceName,experienceGroup,experienceGroups,companySizeGroup,educationGroup,filterInsightCohort,insightFilterOptions,companyRecruitingRanking} from '../job_collector_ui/public/insight-groups.js';
+import {validateQueryPlan} from './insight-query-plan.mjs';
 import {filterCohort} from '../job_collector_ui/public/insight-cohorts.js';
 import {provinceCohortStatistics,renderCompanyRanking} from '../job_collector_ui/public/insight-dashboard.js';
 import {distribution,salaryExperienceGroups} from '../job_collector_ui/public/insight-profile-charts.js';
@@ -15,7 +16,7 @@ test('province mapping handles municipalities, province-level addresses, prefect
   assert.equal(provinceName({city:'未明确',raw_city:'南京市鼓楼区'}),'江苏');
 });
 test('experience and company buckets preserve unknown codes and avoid inferring broad upper-only intervals',()=>{
-  for(const [value,expected]of [['应届毕业生','在校/应届'],['在校生','在校/应届'],['1年以下','1年以内'],['1年及以上','1-3年'],['3-5年','3-5年'],['5-10年','5-10年'],['10年以上','10年以上'],['无工作经验','经验不限'],['20','未明确'],['2','未明确'],['3年以下','未明确']])assert.equal(experienceGroup(value),expected,value);
+  for(const [value,expected]of [['应届毕业生','未明确'],['在校生','未明确'],['1年以下','1年以内'],['1年以内','1年以内'],['1年之内','1年以内'],['0.5年','1年以内'],['1年','1年以内'],['1年及以上','1-3年'],['3-5年','3-5年'],['5-10年','5-10年'],['10年以上','10年以上'],['无工作经验','经验不限'],['20','未明确'],['2','未明确'],['3年以下','未明确']])assert.equal(experienceGroup(value),expected,value);
   for(const [value,expected]of [['20-99人','100人以下'],['150-500人','100-499人'],['500-2000人','500-999人'],['1000-9999人','1000-9999人'],['10000人以上','10000人及以上'],['1万人以上','10000人及以上'],['少于50人','100人以下'],['500人以下','未明确'],['50','未明确']])assert.equal(companySizeGroup(value),expected,value);
   assert.equal(educationGroup('1'),'未明确');assert.equal(educationGroup('中技/中专'),'中专/中技');
 });
@@ -25,6 +26,16 @@ const rows=[
   {knowledge_key:'K3',platform:'甲平台',job_id:'3',company_name:'乙科技',city:'杭州',experience:'5-10年',company_size:'500-2000人',education:'硕士',salary_midpoint_k:20},
   {knowledge_key:'K4',company_name:'',city:'北京',experience:'50',company_size:'20',education:'0'}
 ];
+
+test('sub-year is independent from graduate labels and raw requirements stay unchanged',()=>{
+  const input=[{experience:'1年以内'},{experience:'在校生'},{experience:'应届生'},{experience:'1-3年'}];
+  const selected=filterInsightCohort(input,{experience:'1年以内'});
+  assert.equal(selected.length,1);assert.equal(selected[0].experience,'1年以内');
+  assert.equal(experienceGroups.includes('1年以内'),true);
+  assert.deepEqual(insightFilterOptions(input,{},'experience').map(x=>[x.value,x.count]),[['1年以内',1],['1-3年',1],['未明确',2]]);
+  const p=validateQueryPlan({version:2,role:'爬虫/数据采集',followup:false,background:[],queries:[{id:'q1',role:'爬虫/数据采集',question:'薪资',metric:'salary',group:'none',filters:{experience:['1年以内','1年以内']}}]});
+  assert.deepEqual(p.queries[0].filters.experience,['1年以内']);
+});
 test('linked facets, chart totals and companies use identical scopes while assistant raw-city scopes remain compatible',()=>{
   const profile={province:'广东',experience:'1-3年',company_size:'100-499人'};
   const selected=filterInsightCohort(rows,profile);assert.equal(selected.length,2);
