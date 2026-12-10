@@ -141,8 +141,8 @@ test('unlimited model calls retain their usage ledger even above the former limi
   const ledger=(await model.status()).usage;assert.equal(ledger.requests,1);assert.equal(ledger.input,1000);assert.equal(ledger.output,100);assert.equal(ledger.estimate,.0048);assert(Math.abs(budget.spent-5000.0048)<1e-8);
 });
 
-test('card exposes concrete scope, consent and editable cap with named controls',async()=>{
-  const f=await fixture(),html=preparationCardHtml(await f.propose());assert.match(html,/浏览器自动化智能体/);assert.match(html,/广州、深圳/);assert.match(html,/智联招聘/);assert.match(html,/DeepSeek \/ Qwen/);assert.match(html,/费用不限/);assert.doesNotMatch(html,/¥null|¥10|规范 10%/);assert.match(html,/aria-live="polite"/);assert.match(html,/调整范围和费用/);assert.match(html,/确认采集<\/button>/);assert.match(html,/采集确认不包含分类器训练/);
+test('card exposes concrete scope and consent without a budget input',async()=>{
+  const f=await fixture(),html=preparationCardHtml(await f.propose());assert.match(html,/浏览器自动化智能体/);assert.match(html,/广州、深圳/);assert.match(html,/智联招聘/);assert.match(html,/DeepSeek \/ Qwen/);assert.doesNotMatch(html,/name="maxCost"/);assert.doesNotMatch(html,/¥null|¥10|规范 10%/);assert.match(html,/aria-live="polite"/);assert.match(html,/调整采集范围/);assert.match(html,/确认采集<\/button>/);assert.match(html,/采集确认不包含分类器训练/);
 });
 
 test('real collection proposal expands supported cities and preserves narrowed edit without any HTTP side effect',async()=>{
@@ -155,13 +155,13 @@ test('real collection proposal expands supported cities and preserves narrowed e
   assert.deepEqual(b.config.cities,['深圳']);assert.deepEqual(b.config.platforms,['zhaopin']);assert.equal(calls,0);
 });
 
-test('real training queue passes bounded schema and joint-label budgets into service',async()=>{
+test('real training queue preserves existing budgets for classification-only labeling',async()=>{
   const directory=await fs.mkdtemp(path.join(root,'queue-')),calls=[];
   const service={credentials:{status:async()=>({configured:true})},status:async()=>({busy:false,credentials:{configured:true}}),schemas:{status:async()=>({model:{configured:true}}),draft:async args=>{calls.push(['schema',args]);return {id:'d',usage:{estimate:.01}};},approve:async()=>({id:'s'})},previewSampling:async()=>({canStart:true}),start:async args=>{calls.push(['label',args]);return {id:'run'};},run:async()=>({status:'completed',eligible:true})};
   const queue=createInsightTrainingQueue({directory,service,pollMs:1});const job=await queue.enqueue({taskId:'all',inputFile:'kb://all',role,keywords:role,rows:1000});
   await queue.start(job.id,{confirmed:true,schemaBudget:preparationBudget(1),labelBudget:preparationBudget(6)});
   for(let i=0;i<100&&(await queue.list()).busy;i++)await new Promise(r=>setTimeout(r,10));
-  assert.equal((await queue.list()).jobs[0].status,'completed');assert.equal(calls[0][1].budget.limit,1);assert.equal(calls[1][1].budget.limit,6);assert.equal(calls[1][1].jointAnnotations,true);
+  assert.equal((await queue.list()).jobs[0].status,'completed');assert.equal(calls[0][1].budget.limit,1);assert.equal(calls[1][1].budget.limit,6);assert.equal(calls[1][1].jointAnnotations,false);
 });
 
 test('delivery interrupted after saved answer is recovered without replay',async()=>{

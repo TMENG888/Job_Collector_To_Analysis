@@ -42,14 +42,32 @@ export async function collectionSourceHistory(database,{taskDirectory,includeArc
 // accumulated, deduplicated JD evidence; no title/keyword hit counts as positive.
 export function createTargetTrainingReadiness({directory,history,countSources,service,modelFactory,now=Date.now}){
   const pending=new Map();
+  async function reuseCandidates(role,sourceRole){
+    const unavailable=message=>({role,sufficient:false,canPrepare:false,requiresSemanticRecall:true,candidates:null,usable:null,reuseNotice:message});
+    try{
+      const prior=await read(path.join(directory,hash(sourceRole),'latest.json'));
+      if(prior?.status!=='ready'||prior.sufficient!==true||prior.requiresSemanticRecall||prior.threshold!==.36||prior.candidates<143||prior.usable<500)return unavailable('相关方向没有可复用的已完成疑似评估，需要核对当前目标。');
+      const [source,target]=await Promise.all([service.schemas.status('kb://all',sourceRole),service.schemas.status('kb://all',role)]);
+      if(!source.approved||!target.approved)return unavailable('新目标尚无已核验的查询规范，不能直接沿用其他方向的疑似数量。');
+      const query=doc=>{const r=doc.schema?.retrieval;return r&&Array.isArray(r.skill_keywords)&&r.skill_keywords.length&&Array.isArray(r.duty_keywords)&&r.duty_keywords.length?{skills:[...new Set(r.skill_keywords)].sort(),tasks:[...new Set(r.duty_keywords)].sort()}:null;};
+      const a=query(source.approved),b=query(target.approved);
+      if(!a||!b||JSON.stringify(a)!==JSON.stringify(b)||source.approved.sha256!==prior.versions?.schema)return unavailable('两个方向的技能职责查询规范不同，旧疑似数量不能作为新方向的已评估数量；可复用共享原文和向量。');
+      // Read-only preview validates today's source, extractor, index and model
+      // identities. It is never allowed to create embeddings or labels here.
+      const p=await service.previewSampling('kb://all',sourceRole,500,{trainingScope:'all'}),r=p.semanticRecall;
+      const current={scope:p.scopeRevision,schema:p.annotationSchema?.sha256,index:r?.indexRevision,extractor:r?.uieIdentity,embedding:r?.embeddingIdentity,policy:r?.policyIdentity};
+      if(p.paidRequests||!p.canStart||!r?.ready||r.threshold!==.36||Object.entries(current).some(([k,v])=>v==null||v!==prior.versions?.[k])||p.sampling?.targetCandidates!==prior.candidates||p.scopeCandidates!==prior.usable)return unavailable('历史评估的数据、规范或模型版本已变化，不能直接沿用旧数量。');
+      return {...prior,role,versions:{...current,schema:target.approved.sha256},checkedAt:new Date(now()).toISOString(),reusedFrom:{role:sourceRole,checkedAt:prior.checkedAt,versions:prior.versions,basis:'identical_retrieval_query_and_current_versions'},message:`已核验并复用「${sourceRole}」的疑似评估；查询内容和当前数据、模型版本一致。标注训练仍使用「${role}」规范并重新核对固定样本准入。`};
+    }catch{return unavailable('历史疑似评估尚未完成核验，不能据此确认训练准入。');}
+  }
   async function inspect(role,{allowPrepare=true,stage='candidates'}={}){
     if(typeof role!=='string'||!role.trim()||role.length>100)throw Error('无效目标岗位');
     const key=JSON.stringify([role.trim(),stage,allowPrepare]);if(pending.has(key))return pending.get(key);
     const op=run(role.trim(),allowPrepare,stage);pending.set(key,op);try{return await op;}finally{pending.delete(key);}
   }
   async function run(role,allowPrepare,stage){
-    const usage={input:0,output:0,requests:0,estimate:0,unknown:0};
-    const add=u=>{for(const k of Object.keys(usage))usage[k]+=Number(u?.[k]||0);};
+    const usage={input:0,output:0,requests:0,estimate:0,unknown:0,unpriced:0};
+    const add=u=>{if(!u)return;for(const k of ['input','output','requests','unknown','unpriced'])usage[k]+=Number(u[k]||0);if(u.estimate==null||u.unpriced)usage.estimate=null;else if(usage.estimate!==null)usage.estimate+=Number(u.estimate);};
     const base={usage,role,sufficient:false,canPrepare:false,requiresSemanticRecall:true,usable:null,candidates:null,minimum:500,candidateMinimum:143,threshold:.36,scope:'all',titleUsed:false};
     const folder=path.join(directory,hash(role));await fs.mkdir(folder,{recursive:true});
     let sourceSummary;
@@ -107,5 +125,5 @@ export function createTargetTrainingReadiness({directory,history,countSources,se
         message:p.annotationReadiness?.message||r?.message||'候选检查尚未完成',scopeNotice:'先检查历史检索范围，再在累计全库去重正文中按目标技能、职责验证；来源相关不计作正例。'});
     }catch(e){add(e.usage);return save({status:'probe_failed',sources:sources||[],message:`数据探测未完成：${clean(e)}。不能据此判断缺少岗位数据。`});}
   }
-  return {inspect,inspectSources:(role)=>inspect(role,{stage:'sources'}),history};
+  return {inspect,inspectSources:(role)=>inspect(role,{stage:'sources'}),reuseCandidates,history};
 }

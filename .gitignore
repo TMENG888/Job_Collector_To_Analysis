@@ -129,3 +129,7 @@ Thumbs.db
 !docs/images/*.jpg
 /job_collector_ui/public/live-progress.json
 /job_collector_ui/public/unified-progress.json
+
+# Runtime SQL source, never database content.
+!/work/jd_dedup_schema.sql
+!/work/jd_dedup_flush.sql

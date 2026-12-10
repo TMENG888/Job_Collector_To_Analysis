@@ -5,7 +5,7 @@ import {provinceName} from './insight-groups.js?v=20261111-province-ranking';
 import { patchHtml, updateLog } from './dom-updates.js?v=20261130-disclosures';
 import {renderInsightWorkspace,provinceTooltipDetails} from './insight-dashboard.js?v=20261113-version-bound-top50';
 import {installWordCloudInteractions} from './insight-wordcloud.js';
-import {loadJobAssistant} from './job-assistant.js?v=20261205-source-summary';
+import {loadJobAssistant} from './job-assistant.js?v=20261210-classifier-scope';
 installWordCloudInteractions();
 import {mergeLiveProgress, collectionProgress,collectionStatusLabel,collectionTaskSummary} from './collection-progress.js?v=20261026-statistics';
 import {renderCollectionDashboard} from './collection-dashboard.js?v=20261207-page-batch';

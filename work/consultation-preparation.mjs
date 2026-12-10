@@ -1,3 +1,5 @@
+import {scopeQueryIdentity} from './consultation-scope-choice.mjs';
+import {sumPreparationUsage,trainingPreparationUsage,preparationUsage} from './preparation-usage.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
@@ -7,17 +9,17 @@ import {traceOperation} from './assistant_observability.mjs';
 
 const terminal=new Set(['completed','cancelled','superseded']);
 const errors=new Set(['failed','partial','paused','interrupted','cancelled','needs_samples','needs_validation','rejected']);
-const canPrepareTraining=pool=>pool?.sufficient===true&&pool.requiresSemanticRecall!==true&&pool.candidates>=143&&pool.usable>=500;
+const canPrepareTraining=pool=>pool?.sufficient===true&&pool.requiresSemanticRecall!==true&&pool.annotationReadiness?.ready!==false&&pool.candidates>=143&&pool.usable>=500;
 const trainingPoolText=pool=>pool?.requiresSemanticRecall?'目标疑似数据量尚未完成评估，不能开始标注或训练。':`目标疑似候选 ${pool.candidates} 条、可用去重正文 ${pool.usable} 条；疑似候选不是已确认正例。`;
 const clean=e=>String(e?.message||e).replace(/(?:sk-|lsv2_)[\w.-]+/g,'[密钥隐藏]').slice(0,350);
-const authorization=w=>({taskId:w.taskId,role:w.role,scope:w.scope,queryScope:w.queries,collectionConfig:w.collectionPlan?.config||null,maxCost:w.maxCost,steps:w.steps});
+const authorization=w=>({taskId:w.taskId,role:w.role,scope:w.scope,queryScope:w.queries,...(w.scopeChoice?{scopeChoice:w.scopeChoice,scopeDecision:w.scopeDecision||null}:{}),collectionConfig:w.collectionPlan?.config||null,maxCost:w.maxCost,steps:w.steps});
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const trainingAuthorization=w=>digest({scope:authorization(w),trainingKeywords:w.role});
 const collectionPause=w=>w.status==='paused'&&w.stage==='collection'&&!w.uncertain&&(w.pauseReason==='collection'||!w.pauseReason&&/^采集/.test(w.message||''));
 export function preparationCard(w){
   const pool=w.pool?structuredClone(w.pool):null;
   if(pool){delete pool.sources;if(pool.sourceSummary){delete pool.sourceSummary.taskIds;delete pool.sourceSummary.countError;}}
-  return {id:w.id,operation:'consultation_preparation',parentTaskId:w.taskId,role:w.role,status:w.status,stage:w.stage,confirmationStage:w.confirmationStage,pool,message:w.message,pauseReason:w.pauseReason,revision:w.revision,config:w.collectionPlan?.config||null,maxCost:w.maxCost,scope:w.scope,steps:w.steps,progress:w.progress||null,collectionTaskId:w.collectionTaskId,trainingJobId:w.trainingJobId,trainingArtifactId:w.trainingLinked?w.trainingArtifactId:null,semanticRunId:w.semanticRunId,updatedAt:w.updatedAt};
+  return {id:w.id,operation:'consultation_preparation',parentTaskId:w.taskId,role:w.role,scopeChoice:w.scopeChoice,scopeDecision:w.scopeDecision,usage:preparationUsage(w),status:w.status,stage:w.stage,confirmationStage:w.confirmationStage,pool,message:w.message,pauseReason:w.pauseReason,revision:w.revision,config:w.collectionPlan?.config||null,maxCost:w.maxCost,scope:w.scope,steps:w.steps,progress:w.progress||null,collectionTaskId:w.collectionTaskId,trainingJobId:w.trainingJobId,trainingArtifactId:w.trainingLinked?w.trainingArtifactId:null,semanticRunId:w.semanticRunId,updatedAt:w.updatedAt};
 }
 const needsSourceSummary=w=>w.workflowVersion===3&&w.status==='pending'&&w.confirmationStage==='candidates'&&!w.confirmedAt&&w.sourceSummaryVersion!==1;
 export function refreshPreparationTurns(rows,preparations){
@@ -38,7 +40,7 @@ export function refreshPreparationTurns(rows,preparations){
   });
 }
 
-export function createConsultationPreparation({directory,repository,store,collection,training,semantic,pool,sourceProbe,candidateProbe,now=Date.now,pollMs=5000}){
+export function createConsultationPreparation({directory,repository,store,collection,training,semantic,pool,sourceProbe,candidateProbe,reuseProbe,now=Date.now,pollMs=5000}){
   const staged=!!sourceProbe&&!!candidateProbe;
   const locks=new Map(),deliveryControllers=new Map();let timer=null,started=false,scanning=false,deliver=null;
   const file=id=>{if(!/^[\w-]{1,100}$/.test(id||''))throw Error('准备任务 ID 无效');return path.join(directory,id+'.json');};
@@ -77,6 +79,12 @@ export function createConsultationPreparation({directory,repository,store,collec
   async function propose({conversationId,taskId,role,queries,readiness}){
     const existing=(await all()).find(w=>w.conversationId===conversationId&&w.taskId===taskId&&w.role===role);
     if(existing){await upgradePending(existing);return preparationCard(existing);}
+    if(readiness.status==='scope_confirmation'){
+      const choice=readiness.selection,options=await store.roleOptions();
+      if(!options.some(o=>o.role_id===choice?.role_id&&o.name===choice.role))throw Error('相关分类器已不可用');
+      const w={id:randomUUID(),conversationId,taskId,role,queries:structuredClone(queries),scopeQueryIdentity:scopeQueryIdentity(queries),scopeChoice:{role_id:choice.role_id,role:choice.role,reason:choice.reason},status:'pending',stage:'scope_confirmation',confirmationStage:'scope',maxCost:null,scope:{inputFile:'kb://all'},steps:['说明已有分类器的实际范围','由用户选择参考范围或保留原目标','保留原问题及其他独立需求'],createdAt:now(),revision:0,message:`当前没有可直接覆盖「${role}」的分类器。已有「${choice.role}」可供参考：${choice.reason} 是否按这个范围继续分析？也可保留「${role}」准备专用分类器。`};
+      await save(w);return preparationCard(w);
+    }
     const preflight=readiness.status==='classifier_missing'?(staged?await readSources(role):await pool(role)):null,needsCollection=readiness.status==='data_missing'||readiness.status==='classifier_missing'&&(staged?preflight.needsCollection===true:!canPrepareTraining(preflight));
     const w={id:randomUUID(),conversationId,taskId,role,queries:queries.map(({id,role,metric,group,filters,exclude_filters})=>({id,role,metric,group,filters:structuredClone(filters),...(exclude_filters?{exclude_filters:structuredClone(exclude_filters)}:{}),question:`${role} ${metric}`})),status:'pending',stage:'confirmation',maxCost:null,createdAt:now(),revision:0,
       scope:{inputFile:'kb://all',sampleCount:500,semanticSampleCount:200,trainingSource:'复用本机全岗位库，以确认的目标方向筛选；候选不等于目标岗位'},
@@ -100,6 +108,7 @@ export function createConsultationPreparation({directory,repository,store,collec
     else delete w.collectionPlan;
   }
   async function upgradePending(w){
+    if(w.confirmationStage==='scope')return false;
     if(staged&&needsSourceSummary(w)){
       await sourceStage(w,await readSources(w.role));await save(w);return true;
     }
@@ -110,14 +119,17 @@ export function createConsultationPreparation({directory,repository,store,collec
     delete w.confirmedAt;delete w.trainingConfirmedAt;delete w.trainingAuthorizationHash;delete w.authorizationHash;
     await save(w);return true;
   }
-  async function decide({conversationId,actionId,decision,revision,changes}){
-    if(!['confirm','confirm_training','cancel','edit','recheck'].includes(decision))throw Error('准备操作无效');
+  async function decide({conversationId,actionId,decision,revision,changes},{lockedRecord}={}){
+    if(!['confirm','confirm_training','cancel','edit','recheck','accept_scope','prepare_target'].includes(decision))throw Error('准备操作无效');
     const known=await read(actionId);if(!known||known.conversationId!==conversationId)throw Error('准备卡不属于当前会话');
+    if(['accept_scope','prepare_target'].includes(decision)&&!lockedRecord)return repository.withLock(conversationId,async()=>decide({conversationId,actionId,decision,revision,changes},{lockedRecord:await repository.read(conversationId)}));
     if(decision==='cancel')deliveryControllers.get(known.taskId)?.abort(Error('用户取消准备与续答'));
     // A repeated confirmation shares the same in-process promise; disk state
     // owns the lasting idempotency when requests arrive after completion.
     return exclusive('task:'+known.taskId,async()=>{
       const w=await read(actionId);if(!w||w.conversationId!==conversationId)throw Error('准备卡不属于当前会话');
+      if(w.confirmationStage==='scope'&&!['accept_scope','prepare_target','cancel'].includes(decision))throw Error('请先选择实际分析范围，尚不能确认评估或训练');
+      if(['accept_scope','prepare_target'].includes(decision)&&w.scopeDecision===decision)return preparationCard(w);
       if(decision==='confirm'&&w.confirmedAt)return preparationCard(w);
       if(decision==='confirm_training'&&w.trainingConfirmedAt&&w.trainingAuthorizationHash===trainingAuthorization(w))return preparationCard(w);
       if(decision!=='cancel'&&revision!==w.revision)throw Error('准备卡已更新，请核对最新内容后操作');
@@ -129,6 +141,23 @@ export function createConsultationPreparation({directory,repository,store,collec
         }catch(e){w.message+='已启动步骤的停止结果需核对：'+clean(e);await save(w);}return preparationCard(w);
       }
       if(!await validTask(w))throw Error('原咨询已变更，旧准备卡不可继续执行');
+      if(['accept_scope','prepare_target'].includes(decision)){
+        if(w.status!=='pending'||w.confirmationStage!=='scope'||!w.scopeChoice)throw Error('当前没有待确认的统计范围');
+        const record=lockedRecord;if(!record||record.id!==conversationId)throw Error('范围确认会话不可读取');
+        const pending=record.state.userTasks?.tasks[w.taskId]?.consultation?.pending||record.state.preparationConsultations?.[w.taskId]?.pending||record.state.insightPending;
+        if(pending?.taskId!==w.taskId||scopeQueryIdentity(pending.plan.queries.filter(q=>(q.requested_role||q.role)===w.role))!==w.scopeQueryIdentity)throw Error('原咨询范围已变化，旧确认不可沿用');
+        const options=await store.roleOptions();if(!options.some(o=>o.role_id===w.scopeChoice.role_id&&o.name===w.scopeChoice.role))throw Error('候选分类器已不可用，请重新核对');
+        w.scopeDecision=decision;
+        if(decision==='accept_scope'){
+          w.confirmedAt=now();w.authorizationHash=digest(authorization(w));w.status='checking';w.stage='scope_accepted';w.message=`已确认按「${w.scopeChoice.role}」的实际范围回答「${w.role}」咨询，不代表原目标全量统计。`;
+        }else{
+          const reused=reuseProbe?await reuseProbe(w.role,w.scopeChoice.role):null;
+          if(canPrepareTraining(reused)){w.confirmedAt=now();w.authorizationHash=digest(authorization(w));await awaitTraining(w,reused);}
+          else{await sourceStage(w,await readSources(w.role));w.message+=' '+(reused?.reuseNotice||'尚不能验证旧疑似评估适用于新目标，需要单独评估；未重新标注训练。');}
+        }
+        await save(w);record.state.consultationScopes??={};record.state.consultationScopes[w.taskId]??={};record.state.consultationScopes[w.taskId][w.role]={...w.scopeChoice,actionId:w.id,decision,queryIdentity:w.scopeQueryIdentity};
+        record.state.actions=[...(record.state.actions||[]).filter(a=>a.id!==w.id),preparationCard(w)];record.updated=now();await repository.write(record);return preparationCard(w);
+      }
       if(await upgradePending(w))return preparationCard(w);
       if(decision==='confirm_training'){
         if(w.status!=='awaiting_training')throw Error('当前没有待确认的分类器训练');
@@ -203,10 +232,16 @@ export function createConsultationPreparation({directory,repository,store,collec
     if(w.authorizationHash!==digest(authorization(w))){await pause(w,'准备范围或费用限额与已确认快照不一致，需要新确认');return;}
     if(w.status==='dispatching'){w.uncertain=true;await pause(w,'服务中断时提交结果未落盘，请核对原任务；未重复提交');return;}
     try{
+      if(w.scopeDecision==='accept_scope'){
+        const live=await store.readiness({role:w.scopeChoice.role},{schedule:false});
+        if(live.status==='classifier_missing')throw Error('已确认的分类器已不可用，请重新选择');
+        if(live.status!=='ready'){if(live.status==='preparation_failed')throw Error(live.error||'分类数据发布失败');await store.refresh(w.scopeChoice.role);w.message='正在准备已确认范围的查询数据';await save(w);return;}
+        w.status='ready';w.stage='answer';w.message=`已准备「${w.scopeChoice.role}」范围的数据，等待继续原问题`;await save(w);return;
+      }
       if(staged&&w.status==='checking'&&w.confirmationStage==='candidates'){
         w.stage='candidate_evaluation';w.message='正在评估疑似数据量；不会启动标注或训练';await save(w);
         const available=await traceOperation('collection_suspected_candidates',{role:w.role,sourceSnapshot:w.sourceSnapshot?.sourceRevision,threshold:.36,confirmed:true},()=>candidateProbe(w.role),{runType:'tool'});
-        w.pool=available;
+        w.candidateUsage=sumPreparationUsage(w.candidateUsage,available.usage);w.pool=available;
         if(canPrepareTraining(available)){await awaitTraining(w,available);return;}
         if(available.needsCollection===true){
           w.collectionPlan=await collectionPlan(w.role,w.queries);w.needsCollection=true;w.collectionDone=false;
@@ -245,7 +280,7 @@ export function createConsultationPreparation({directory,repository,store,collec
       }
       if(w.status==='training'){
         const job=(await training.list()).jobs.find(j=>j.id===w.trainingJobId);if(!job)throw Error('关联训练任务不可读取');
-        w.progress=job.progress;w.message=job.message;
+        w.trainingUsage=trainingPreparationUsage(job);w.progress=job.progress;w.message=job.message;
         if(errors.has(job.status)){await pause(w,job.message||'训练未通过，请查看关联任务');return;}
         if(job.status!=='completed'){await save(w);return;}w.trainingDone=true;w.status='checking';await save(w);
       }
@@ -310,10 +345,11 @@ export function createConsultationPreparation({directory,repository,store,collec
     if(!deliver)return;
     const rows=await all(),groups=new Map();for(const w of rows)if(!terminal.has(w.status)){const key=w.conversationId+':'+w.taskId;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(w);}
     for(const group of groups.values()){
-      if(group.some(w=>w.status!=='ready'))continue;
-      const first=group[0],eventId=first.taskId+':prepared';
+      const partialScope=group.some(w=>w.status==='ready'&&w.scopeDecision==='accept_scope');
+      if(!partialScope&&group.some(w=>w.status!=='ready'))continue;
+      const selected=group.filter(w=>w.status==='ready'),first=selected[0],eventId=first.taskId+':prepared:'+digest(selected.map(w=>w.id).sort()).slice(0,16);
       await exclusive('task:'+first.taskId,async()=>{
-        const latest=(await all()).filter(w=>w.conversationId===first.conversationId&&w.taskId===first.taskId);
+        const latest=(await all()).filter(w=>selected.some(s=>s.id===w.id));
         if(latest.some(w=>w.status!=='ready'||!w.confirmedAt||w.authorizationHash!==digest(authorization(w))))return;
         const group=latest;
         if(!await validTask(first))return;
@@ -334,6 +370,8 @@ export function createConsultationPreparation({directory,repository,store,collec
     let rows=(await all()).filter(w=>w.conversationId===conversationId);
     if(staged)for(const row of rows)if((needsSourceSummary(row)||row.workflowVersion!==3&&['pending','awaiting_training'].includes(row.status))&&await validTask(row))await exclusive('task:'+row.taskId,async()=>upgradePending(await read(row.id)));
     rows=(await all()).filter(w=>w.conversationId===conversationId);
+    const ids=rows.map(w=>w.trainingJobId).filter(Boolean);
+    if(ids.length&&training.usageRecords){const jobs=await training.usageRecords(ids);for(const w of rows)if(w.trainingJobId){const usage=trainingPreparationUsage(jobs.find(j=>j.id===w.trainingJobId));if(usage)w.trainingUsage=usage;}}
     const r=await repository.read(conversationId);return {managed:rows.some(w=>!r?.state.insightPending||w.taskId===r.state.insightPending.taskId),preparations:rows.map(preparationCard),automaticTurns:(r?.turns||[]).filter(e=>e.automatic&&e.turn.preparation_event_id).map(e=>e.turn)};
   }
   return {propose:(args)=>exclusive('task:'+args.taskId,()=>propose(args)),decide,status,tick,setDelivery(fn){deliver=fn;},start(){if(started)return;started=true;timer=setInterval(()=>void tick().catch(e=>console.error('[consultation-preparation]',clean(e))),pollMs);timer.unref();void tick().catch(()=>{});},close(){clearInterval(timer);started=false;for(const c of deliveryControllers.values())c.abort(Error('服务正在停止'));}};

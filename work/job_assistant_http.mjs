@@ -154,6 +154,13 @@ export function createAssistantHandler(store,credentials=null,chatOptions={}){
           if(body.attachments.length)body.filename=body.attachments.map(a=>a.name).join('、').slice(0,240);
         }
         if(pathname.endsWith('/chat')&&(!workspaceIntent(body.message)||['training','profile','matching'].includes(workspaceIntent(body.message))))body=await wait(()=>chat.prepareIntent(body,budget.signal));
+        if(pathname.endsWith('/chat')&&chat.semanticIntent(body)?.scope_choice&&chatOptions.insightAgent){
+          const turn=await wait(()=>chatOptions.insightAgent.run(body,chat.semanticIntent(body),{signal:budget.signal}));
+          if(!turn)throw Error('范围确认未能继续原咨询，请重新核对准备卡');
+          observeResponse(turn);
+          if(String(req.headers.accept||'').includes('text/event-stream')){res.writeHead(200,{'content-type':'text/event-stream; charset=utf-8','cache-control':'no-store'});res.end(`event: done\ndata: ${JSON.stringify({type:'done',turn})}\n\n`);}
+          else json(res,200,turn);return true;
+        }
         if(pathname.endsWith('/chat')&&materialAgent&&chat.semanticIntent(body)?.materials){
           const turn=await wait(()=>materialAgent.run(body,chat.semanticIntent(body),{signal:budget.signal}));
           observeResponse(turn);if(String(req.headers.accept||'').includes('text/event-stream')){res.writeHead(200,{'content-type':'text/event-stream; charset=utf-8','cache-control':'no-store'});res.end(`event: done\ndata: ${JSON.stringify({type:'done',turn})}\n\n`);}else json(res,200,turn);return true;

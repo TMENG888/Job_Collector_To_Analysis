@@ -1,3 +1,4 @@
+import {pendingScopeChoices} from './consultation-scope-choice.mjs';
 import {createHash} from 'node:crypto';
 import {redactPersonalInfo} from './job_decision_assistant.mjs';
 import {collectionDraftView} from './collection_draft_edit.mjs';
@@ -85,7 +86,7 @@ export function routingContext(state={},message=''){
   const selected=new Set(entries.map(e=>e.id));
   const excluded=domainNames.flatMap(domain=>(memory.domains[domain].entries||[]).filter(e=>!selected.has(e.id)).map(e=>({id:e.id,domain,reason:'outside_routing_window_original_retained'})));
   return {message:redactPersonalInfo(message),policy:contextPolicyVersion,revision:memory.revision,active_domain:memory.activeDomain,active_user_task:memory.activeUserTask||null,pending_consultation:state.insightPending?{task_id:state.insightPending.taskId||state.consultationTask?.id||null,plan:state.insightPending.plan,original_question:state.insightPending.message,related_actions:state.consultationTask?.relatedActions||[],read_only_followup:true}:null,
-    user_tasks:taskRoutingContext(state),previous_query_plan:memory.domains.consultation.plan||state.insightPlan||null,previous_career_plan:state.careerPlan||null,previous_career_result:state.careerResult||null,domains,excluded,
+    pending_scope_choices:pendingScopeChoices(state),user_tasks:taskRoutingContext(state),previous_query_plan:memory.domains.consultation.plan||state.insightPlan||null,previous_career_plan:state.careerPlan||null,previous_career_result:state.careerResult||null,domains,excluded,
     recent_conversation:entries.length?entries:(state.history||[]).slice(-4).map((h,i)=>({id:'legacy-history-'+i,role:h.role,text:redactPersonalInfo(h.text||'')})),
     current_collection_draft:drafts.current,collection_drafts:drafts.candidates,
     pending_clarification:state.collectionClarification||null,

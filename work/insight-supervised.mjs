@@ -498,7 +498,11 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
           catch(error){if(!models.has(run.role))models.set(run.role,{role:run.role,status:'invalid',reason:error.message});}
         }else if(!models.has(run.role))models.set(run.role,{role:run.role,status:run.status==='completed'?'rejected':run.status,source:'candidate',inputFile:run.inputFile,runId:run.id});
       }
-      for(const item of models.values())if(item.runId)item.metrics=await evaluationSummary(item.runId);
+      for(const item of models.values())if(item.runId){
+        item.metrics=await evaluationSummary(item.runId);
+        const frozen=await read(path.join(directory,item.runId,'annotation-schema.json'),null);
+        if(item.status==='ready'&&frozen?.schema?.role===item.role&&schemaHash(frozen.schema)===frozen.sha256)item.classification_scope={definition:frozen.schema.definition,include:frozen.schema.classification?.include||[],exclude:frozen.schema.classification?.exclude||[]};
+      }
       const roles=[...models.values()],value={roles,readyCount:roles.filter(r=>r.status==='ready').length,pendingCount:roles.filter(r=>r.status!=='ready').length,retiredRoles:classifierRetirements(directory).roles};catalogCache={at:Date.now(),value};return structuredClone(value);
     },
     async matchingSkillSchema(role,snapshot){

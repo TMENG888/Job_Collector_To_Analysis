@@ -1,3 +1,4 @@
+import {applyConfirmedScope} from './consultation-scope-choice.mjs';
 import {linkConsultationAction,relatedStatusText} from './consultation_task_context.mjs';
 import {userTaskLedger,beginUserTask,finishUserTask,queryIdentity,queryOutcome,explanationOutcome,saveConsultation,restoreConsultation,mergeConsultationPending,reusableTaskEvidence,rememberTaskEvidence} from './assistant_user_tasks.mjs';
 import {createNodeServiceGate} from './assistant_node_capabilities.mjs';
@@ -34,7 +35,7 @@ export function createTaskQueryAgent({repository,store,workspace,collection,data
   async function run(body,semantic,{signal,emit=()=>{},preparationEvent=null,preparationTask=null,budget}={}){
     const capabilityTrace=[];
     const gate=createNodeServiceGate({
-      orchestrator:[],validate_plan:[],select_roles:['store.roleOptions','roles.select'],
+      orchestrator:[],validate_plan:[],confirm_scope:['preparation.decide'],select_roles:['store.roleOptions','roles.select'],
       check_readiness:['store.readiness'],check_related_tasks:['collection.read','workspace.status'],
       query_metrics:['store.query','interviewStore.search'],query_catalog:['store.queryCatalog'],
       prepare_gap:['preparation.propose','workspace.status','workspace.prepare','collection.prepare','training.candidates'],
@@ -57,6 +58,12 @@ export function createTaskQueryAgent({repository,store,workspace,collection,data
       }
       if(semantic?.snapshotUpdated!==undefined&&record?.updated!==semantic.snapshotUpdated)throw Error('会话已更新，请重新提问');
       if(body.editTurnId)record=reviseConversation(record,body,now);
+      if(semantic?.scope_choice){
+        if(!preparation||!record)throw Error('范围确认服务不可用');
+        const chosen=await gate.run('confirm_scope',()=>preparation.decide({conversationId:id,...semantic.scope_choice},{lockedRecord:record}));
+        record=await repository.read(id);
+        semantic={...semantic,snapshotUpdated:record.updated,resume_consultation:true,consultation_task_id:chosen.parentTaskId};
+      }
       const resumeId=preparationTask||semantic?.consultation_task_id||(semantic?.resume_consultation?record?.state.insightPending?.taskId:null);
       if(resumeId&&record?.state.userTasks?.tasks[resumeId]?.consultation?.pending)restoreConsultation(record.state,resumeId);
       const pending=record?.state.insightPending,resuming=!!pending&&semantic?.resume_consultation===true;
@@ -81,6 +88,8 @@ export function createTaskQueryAgent({repository,store,workspace,collection,data
           try{
             const options=await store.roleOptions();
             roleSelections=await gate.invoke('roles.select',()=>selectRoles({plan:p,options,getModel,fetcher,signal,requests,budget}));
+            const scopeTask=resumeId||semantic?.task_link?.task_id;
+            if(scopeTask)roleSelections=applyConfirmedScope(roleSelections,{state:record.state,taskId:scopeTask,plan:p,options});
             plan=applyRoleSelections(p,roleSelections);
           }catch(error){
             signal?.throwIfAborted();
@@ -92,9 +101,12 @@ export function createTaskQueryAgent({repository,store,workspace,collection,data
         initializeTask();return plan;
       }
       async function prepareCards(){
-        if(!preparation||preparationEvent)return;
+        if(!preparation)return;
         for(const q of plan.queries){
           const readiness=states.get(q.id);if(!readiness||['ready','failed'].includes(readiness.status)||preparationActions.has(q.role))continue;
+          const existing=(record.state.actions||[]).find(a=>a.operation==='consultation_preparation'&&a.parentTaskId===taskId&&a.role===q.role&&!['completed','cancelled','superseded'].includes(a.status));
+          if(existing&&(preparationEvent||semantic?.scope_choice)){preparationActions.set(q.role,existing);continue;}
+          if(preparationEvent)continue;
           const action=await preparation.propose({conversationId:id,taskId,role:q.role,queries:plan.queries.filter(t=>t.role===q.role),readiness});
           if(action.pool)statusTrace.push({tool:action.pool.requiresSemanticRecall?'collection_source_history':'collection_suspected_candidates',parameters:{role:q.role},origin:'consultation',status:action.pool.status==='probe_failed'?'failed':'ready',result:action.pool,checkedAt:action.updatedAt});
           preparationActions.set(q.role,action);
@@ -110,6 +122,7 @@ export function createTaskQueryAgent({repository,store,workspace,collection,data
         for(const q of p.queries){
           if(q.metric==='interviews'){states.set(q.id,{status:interviewStore?'ready':'failed',error:interviewStore?null:'面经库未连接'});continue;}
           const selection=roleSelections.find(s=>s.target===(q.requested_role||q.role));
+          if(selection?.status==='needs_confirmation'){states.set(q.id,{status:'scope_confirmation',selection});continue;}
           if(['failed','uncertain'].includes(selection?.status)){states.set(q.id,{status:'failed',error:selection.reason,code:'classifier_selection_'+selection.status});continue;}
           if(selection?.status==='unmatched'){states.set(q.id,{status:'classifier_missing',selection});continue;}
           if(!cached.has(q.role))try{cached.set(q.role,await traceOperation('query_role_readiness',{role:q.role,taskId},()=>store.readiness(subplan(p,[q]),{schedule:false}),{runType:'tool'}));}catch(e){cached.set(q.role,{status:'failed',error:String(e.message).slice(0,250)});}
@@ -251,6 +264,8 @@ export function createTaskQueryAgent({repository,store,workspace,collection,data
           blocks=[...checkedTableBlocks(tables),...all.filter(e=>!grouped.has(e.id)).flatMap(blocksFor),...backgroundBlocks];
         }
         blocks=attachSalaryRangeCharts(blocks,all);
+        const consented=roleSelections.filter(s=>s.scopeConsent&&all.some(e=>(e.requested_role||e.role)===s.target));
+        if(consented.length)blocks.unshift({type:'text',text:consented.map(s=>`按你确认的「${s.role}」分类范围分析「${s.target}」；以下统计不代表原目标的全部岗位。`).join('\n')});
         if(statusOnly)blocks=[];
         if(preparation&&pendingTasks.length)blocks.push({type:'text',incomplete:true,text:[...preparationActions.values()].map(a=>a.message).join('\n')||'原问题已保留，正在核对当前数据和关联任务。'});
         const pendingRoles=new Set();

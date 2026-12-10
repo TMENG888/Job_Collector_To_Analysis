@@ -1,6 +1,6 @@
 import {entryId} from './assistant_context.mjs';
 const fields=['userTasks','contextMemory','workspace','goal','task','discussion','queryScope','salaryFocus','interviewFocus','filters','roleQuestion','history','recent','compared','cacheKey','collectionFocused','collectionDraftFocus','collectionRecent','collectionClarification','matchingFocus','insightPlan','insightPending','consultationTask','preparationConsultations','careerPlan','careerResult','catalogQuery'];
-fields.push('materialContext');
+fields.push('materialContext','consultationScopes');
 export const turnIdentity=(row,index)=>entryId(row);
 export const conversationSnapshot=state=>{
   const snapshot=structuredClone(Object.fromEntries(fields.filter(key=>key!=='workspace'&&state[key]!==undefined).map(key=>[key,state[key]])));

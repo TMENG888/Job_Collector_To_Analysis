@@ -15,7 +15,7 @@ import {renderAnswerQuality} from './assistant-answer-quality.js';
 import {salarySampleSummary} from './salary-sample-summary.js';
 import {renderJobSource} from './assistant-job-source.js?v=20261204-source-panel';
 import {installCareerWorkspace} from './career-workspace.js?v=20261204-training-card-owner';
-import {preparationCardHtml,updatePreparationCard,installPreparationCards} from './consultation-preparation.js?v=20261205-source-summary';
+import {preparationCardHtml,updatePreparationCard,installPreparationCards} from './consultation-preparation.js?v=20261210-classifier-scope';
 const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const k=v=>Number.isFinite(v)?`${v.toFixed(2)}K/月`:'样本不足／未提供';
 const toolNames={salary:'薪资统计',distribution:'岗位分布',companies:'公司排行',skills:'技能频次',count:'岗位数量',knowledge_catalog:'知识库范围',compare_role_markets:'跨岗位薪资与技能比较',search_jobs:'岗位检索',market_statistics:'市场统计',match_resume:'简历技能匹配',compare_jobs:'岗位对比',prepare_plan:'准备计划'};

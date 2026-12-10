@@ -1,3 +1,4 @@
+import {scopeChoiceIntentContract,validateScopeChoice} from './consultation-scope-choice.mjs';
 import {consultationResumeIntent} from './consultation_task_context.mjs';
 import {taskLinkContract,validateTaskLink,userTaskLedger} from './assistant_user_tasks.mjs';
 import {modelAvailability,redactPersonalInfo} from './job_decision_assistant.mjs';
@@ -41,7 +42,7 @@ recent_conversation按domain分区，previous_query_plan是最近咨询，关联
 export const matchingFilterContract=`筛选合同：matching用workspace_filters包含、workspace_exclude_filters排除；consultation与career_plan target用filters和exclude_filters。值为允许的枚举数组。同字段包含取或、排除命中任一即剔除，不同字段取且。排除直接写排除字段，不通过枚举全部剩余值间接表达。
 对已有结果的条件调整使用matching_read，不改画像、不重新解析或重跑。增量更新只输出被修改字段；省略保留旧条件，空数组清除该字段。地域由city与province共同限制，解除整体地域限制需清除这两个维度及其已有排除，其他维度保留。
 employment_type和experience是独立维度，不能将用工身份换算为年限。按用户明确的范围选择经验枚举；未声明经验不等于满足低经验资格，经验不限或未明确也不保证接受在读学生。最终适配需核对JD证据。`;
-export const intentPrompt=baseIntentPrompt+'\n'+typedIntentContract+'\n'+taskLinkContract+'\n'+queryPlanContract+'\n'+matchingFilterContract+'\n'+usageIntentContract+'\n'+profilePlanContract+'\n'+matchingDiagnosisContract+'\n'+careerPlanContract+'\n'+catalogIntentContract+'\n'+profileLibraryContract+'\n'+collectionEditContract+'\n'+materialIntentContract;
+export const intentPrompt=baseIntentPrompt+'\n'+scopeChoiceIntentContract+'\n'+typedIntentContract+'\n'+taskLinkContract+'\n'+queryPlanContract+'\n'+matchingFilterContract+'\n'+usageIntentContract+'\n'+profilePlanContract+'\n'+matchingDiagnosisContract+'\n'+careerPlanContract+'\n'+catalogIntentContract+'\n'+profileLibraryContract+'\n'+collectionEditContract+'\n'+materialIntentContract;
 
 function normalizeContract(value,{message}={}){
   if(!value?.type)return value;
@@ -68,6 +69,7 @@ function normalizeContract(value,{message}={}){
 }
 
 export function validateRecognizedIntent(value,{message,state={},diagnostic={},now=Date.now(),roleOptions=null}={}){
+  if(value?.type==='consultation_scope')return {message,route:'career',scope_choice:validateScopeChoice(value,state),diagnostic:{...diagnostic,status:'recognized',intent_type:'consultation_scope'}};
   const link=validateTaskLink(value?.task_link,state);
   if(link&&!['consultation','consultation_status','career_plan','matching','profile_library','profile'].includes(value.type))throw Error('invalid_user_task_intent');
   const {task_link,...raw}=value||{};
