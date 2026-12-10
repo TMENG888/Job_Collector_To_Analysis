@@ -1,3 +1,4 @@
+import {withoutTechnicalIdentifiers} from './answer-number-guard.mjs';
 import {metricTables,checkedTableBlocks} from './insight-markdown-tables.mjs';
 import {salaryComparisons} from './insight-salary-comparison.mjs';
 import {readModelReply} from './assistant_model_stream.mjs';
@@ -30,6 +31,7 @@ export function renderConsultationAnswer(value,{plan,evidence,detailed=false,mes
       for(const label of labels)unreferenced=unreferenced.split(label).join('');
       // This is the definition of P25–P75, not a new measured percentage.
       if(b.refs.some(id=>{const s=byId.get(id)?.statistics;return s?.salary_count>=5&&Number.isFinite(s.p25)&&Number.isFinite(s.p75);}))unreferenced=unreferenced.replace(/中间\s*50\s*%/g,'中间一半');
+      unreferenced=withoutTechnicalIdentifiers(unreferenced);
       if(/\d/.test(unreferenced))throw Error('正文数值必须引用证据占位符；请替换或删去这些直接写出的数值：'+unreferenced.match(/.{0,8}\d.{0,12}/g).slice(0,4).join('；'));
       const usedRefs=new Set(b.refs);
       const text=b.text.replace(/\{\{([^{}]+)\}\}/g,(_token,key)=>{

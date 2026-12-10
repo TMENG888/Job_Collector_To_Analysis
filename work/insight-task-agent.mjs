@@ -1,3 +1,4 @@
+import {answerFailureBlock} from './answer-number-guard.mjs';
 import {applyConfirmedScope} from './consultation-scope-choice.mjs';
 import {linkConsultationAction,relatedStatusText} from './consultation_task_context.mjs';
 import {userTaskLedger,beginUserTask,finishUserTask,queryIdentity,queryOutcome,explanationOutcome,saveConsultation,restoreConsultation,mergeConsultationPending,reusableTaskEvidence,rememberTaskEvidence} from './assistant_user_tasks.mjs';
@@ -254,7 +255,7 @@ export function createTaskQueryAgent({repository,store,workspace,collection,data
         const all=[...completed,...evidence];await gate.handoff('prepare_gap','查询结果存在的缺口由数据准备节点核对，保留原咨询范围',prepareGaps);
         if(resuming&&evidence.length)backgroundBlocks=null;
         const statusOnly=resuming&&!evidence.length&&pendingTasks.length>0;
-        if(!statusOnly&&(!preparation||all.length||!pendingTasks.length)&&(!backgroundBlocks||backgroundBlocks.some(b=>b.incomplete)))try{backgroundBlocks=await gate.handoff('compose_answer','基于已核验的查询证据组织回答',()=>gate.invoke('answer.compose',()=>explain(plan,all,signal,requests,resuming?pending.message:body.message,budget)));}catch(error){backgroundBlocks=[{type:'text',incomplete:true,composition_error:String(error.message).slice(0,160),text:'综合解释暂未完成，已保留查询结果。'}];}
+        if(!statusOnly&&(!preparation||all.length||!pendingTasks.length)&&(!backgroundBlocks||backgroundBlocks.some(b=>b.incomplete)))try{backgroundBlocks=await gate.handoff('compose_answer','基于已核验的查询证据组织回答',()=>gate.invoke('answer.compose',()=>explain(plan,all,signal,requests,resuming?pending.message:body.message,budget)));}catch(error){backgroundBlocks=[answerFailureBlock(error,all)];}
         backgroundBlocks??=[];
         const composed=backgroundBlocks.length>0&&backgroundBlocks.every(b=>b.answer_composed);
         let blocks;
