@@ -1,4 +1,4 @@
-const labels={ready:'待启动',running:'采集中',completed:'采集完成',budget_paused:'已达本轮上限',blocked:'访问受阻',paused:'已暂停'};
+const labels={ready:'待启动',running:'采集中',stopping:'正在保存断点',completed:'采集完成',budget_paused:'已达本轮上限',blocked:'访问受阻',paused:'已暂停'};
 const metricLabels={views:'浏览',likes:'点赞',favorites:'收藏',comments:'评论'};
 const validDate=value=>value&&Number.isFinite(new Date(value).getTime());
 const dateText=(value,time=false)=>validDate(value)?new Date(value)[time?'toLocaleString':'toLocaleDateString']('zh-CN'):'时间未知';
@@ -11,7 +11,7 @@ export function renderInterviewPanel(task,{number,escapeHtml}){
   const detail=data.status==='running'?(data.phase==='detail'?'正在补全正文':'正在检索面经')+(data.currentKeyword?' · '+data.currentKeyword:''):diagnostic?.reason|| (data.status==='blocked'?'原因待核实，请查看本机执行日志。':targetReached?'已达到目标篇数；清空或提高目标后可从断点继续。':data.status==='budget_paused'?'已保存断点，可继续采集。':data.status==='paused'?'采集已停止，保留断点。':'');
   return `<section class="interview-panel" data-statistics-scope="interviews" data-state="${escapeHtml(state)}" aria-label="面经独立采集进度">
     <header><div><h3>牛客面经 <span class="interview-state" data-state="${escapeHtml(state)}">${enabled?escapeHtml(stateLabel):'未启用'}</span></h3></div>
-      <div class="interview-actions"><button class="ghost" data-interview="configure" ${['running','stopping'].includes(task.status)?'disabled title="任务运行期间不可修改配置"':''}>高级设置</button><button class="secondary" data-interview="ranking" ${data.candidates?'':'disabled title="采集到面经后可查看排行"'}>查看排行</button></div>
+      <div class="interview-actions">${enabled?`<button class="secondary" data-interview="${state==='running'?'pause':'resume'}" ${state==='stopping'?'disabled aria-busy="true"':''}>${state==='stopping'?'正在暂停…':state==='running'?'暂停采集':state==='ready'?'开始采集':'继续采集'}</button>`:''}<button class="ghost" data-interview="configure" ${['running','stopping'].includes(task.status)||['running','stopping'].includes(state)?'disabled title="采集运行期间不可修改配置"':''}>高级设置</button><button class="secondary" data-interview="ranking" ${data.candidates?'':'disabled title="采集到面经后可查看排行"'}>查看排行</button></div>
     </header>
     ${enabled?`<div class="interview-stats"><div><span>已发现</span><strong>${number(data.candidates||0)} <small>篇</small></strong></div><div><span>正文已保存</span><strong>${number(data.details||0)} <small>篇</small></strong></div><div><span>待补正文</span><strong>${number(Math.max(0,(data.candidates||0)-(data.details||0)))} <small>篇</small></strong></div></div>
     <div class="interview-panel-footer">${detail?`<p class="interview-note">${escapeHtml(detail)}</p>`:''}${validDate(data.updated_at)?`<time datetime="${escapeHtml(data.updated_at)}">更新于 ${escapeHtml(new Date(data.updated_at).toLocaleTimeString('zh-CN'))}</time>`:''}</div>`:'<p class="interview-note">当前任务未启用面经，可在高级设置中恢复默认采集。</p>'}
@@ -21,6 +21,7 @@ export function renderInterviewPanel(task,{number,escapeHtml}){
 export function installInterviewTools({api,toast,refresh,getTask,escapeHtml,number}){
   const config=document.querySelector('#interviewConfig'),form=document.querySelector('#interviewConfigForm'),ranking=document.querySelector('#interviewRanking'),body=document.querySelector('#interviewRankingBody'),status=document.querySelector('#interviewRankingStatus'),formError=document.querySelector('#interviewConfigError');
   let taskId=null,rankingId=null,offset=0,total=0,requestSequence=0,saving=false;
+  const controlling=new Set();
   const renderPost=post=>{
     const inf=post.influence,validUrl=/^https:\/\/www\.nowcoder\.com\/(?:discuss\/\d+|feed\/main\/detail\/[a-f0-9]{32})$/.test(post.url);
     return `<tr><td><b class="interview-rank">${inf.rank==null?'未排名':'#'+inf.rank}</b><small class="interview-score">${inf.score==null?'评分不足':inf.score.toFixed(2)+' 分'}</small>${inf.relativeWeight==null?'':`<small>组内权重 ${(inf.relativeWeight*100).toFixed(1)}%</small>`}${inf.provisional?'<span class="interview-tag">暂定</span>':''}</td><td><details><summary>${escapeHtml(post.title)}</summary><p class="interview-post-content">${escapeHtml(post.content)}</p>${validUrl?`<a class="interview-post-link" href="${escapeHtml(post.url)}" target="_blank" rel="noopener noreferrer">查看牛客原帖 ↗</a>`:''}<p class="interview-post-meta">${post.content_status==='detail'?'完整正文':'搜索摘要'} · 互动快照 ${escapeHtml(dateText(post.metrics_at,true))}${inf.reason?' · '+escapeHtml(inf.reason):''}</p></details><small>发布于 ${escapeHtml(dateText(post.created_at))}</small></td><td><dl class="interview-engagement">${Object.entries(metricLabels).map(([key,label])=>`<div><dt>${label}</dt><dd>${post.metrics[key]==null?'未知':number(post.metrics[key])}</dd></div>`).join('')}</dl><small>互动字段覆盖 ${Math.round(inf.coverage*100)}%</small></td><td><span class="interview-decay">${inf.decay==null?'—':(inf.decay*100).toFixed(1)+'%'}</span><small>时效保留${inf.ageDays==null?'':` · ${Math.floor(inf.ageDays)} 天前`}</small></td></tr>`;
@@ -57,6 +58,14 @@ export function installInterviewTools({api,toast,refresh,getTask,escapeHtml,numb
     if(action==='prev'||action==='next'){offset=Math.max(0,offset+(action==='prev'?-20:20));await renderPage({focus:true});return;}
     if(action==='refresh-ranking'){await renderPage({focus:true});return;}
     if(!task)return;
+    if(action==='pause'||action==='resume'){
+      if(controlling.has(task.id))return;
+      controlling.add(task.id);button.disabled=true;button.setAttribute('aria-busy','true');const label=button.textContent;button.textContent=action==='pause'?'正在暂停…':'正在继续…';
+      try{const result=await api(`/api/tasks/${encodeURIComponent(task.id)}/interviews/control`,{method:'POST',body:JSON.stringify({action})});toast(result.message);await refresh();}
+      catch(error){toast(error.message);}
+      finally{controlling.delete(task.id);button.disabled=false;button.removeAttribute('aria-busy');button.textContent=label;}
+      return;
+    }
     if(action==='configure'){
       taskId=task.id;const settings=task.interviews?.settings||{};
       formError.hidden=true;formError.textContent='';form.querySelector('.interview-advanced').open=false;

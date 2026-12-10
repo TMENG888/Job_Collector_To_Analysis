@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import {readFileSync} from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {writeJsonAtomic} from './collector_storage.mjs';
@@ -48,6 +49,13 @@ export function taskInterviewSettings(task){
 export function interviewPaths(outputDir){
   const directory=path.join(outputDir,'面经数据');
   return {directory,checkpoint:path.join(directory,'nowcoder.checkpoint.json'),status:path.join(directory,'status.json')};
+}
+export function interviewPauseRequested(outputDir,taskId){
+  try{
+    const control=JSON.parse(readFileSync(path.join(interviewPaths(outputDir).directory,'control.json'),'utf8'));
+    if(control.task_id!==taskId)throw failure('面经控制记录归属不一致','TASK_OUTPUT_OWNERSHIP');
+    return control.paused===true;
+  }catch(error){if(error.code==='ENOENT')return false;throw error;}
 }
 async function readJson(file){
   try{return JSON.parse(await fs.readFile(file,'utf8'));}catch(error){if(error.code==='ENOENT')return null;throw error;}
@@ -100,11 +108,15 @@ function assertBusiness(body){
   }
 }
 export async function readInterviewSnapshot(task,{includePosts=false,now=Date.now(),offset=0,limit=20}={}){
-  const paths=interviewPaths(task.outputDir),status=await readJson(paths.status);
+  const paths=interviewPaths(task.outputDir);let status=await readJson(paths.status);
   if(status&&status.task_id!==task.id)throw Error('面经状态任务归属不一致');
   if(status?.status==='running'){
     let alive=false;try{if(Number.isSafeInteger(status.pid)&&status.pid>0){process.kill(status.pid,0);alive=true;}}catch{}
     if(!alive){status.status='paused';status.reason='采集进程已停止，可复用断点继续';}
+  }
+  if(interviewPauseRequested(task.outputDir,task.id)){
+    if(status){status.status=status.status==='running'?'stopping':'paused';status.reason='人工暂停，已保存数据和断点';delete status.errorCode;}
+    else status={task_id:task.id,status:'paused',candidates:0,details:0,reason:'人工暂停，已保存数据和断点'};
   }
   const settings=taskInterviewSettings(task);
   if(status&&['blocked','budget_paused'].includes(status.status)&&status.errorCode)status.diagnostic=channelErrorDiagnostic([{code:status.errorCode,message:status.reason}]);
@@ -131,7 +143,7 @@ export function deduplicateInterviewPosts(posts){
     return {...group[0],duplicate_ids:group.slice(1).map(x=>x.id)};
   });
 }
-export async function collectNowcoderInterviews({taskId,outputDir,settings,request,onEvent=()=>{},shouldStop=()=>false}){
+export async function collectNowcoderInterviews({taskId,outputDir,settings,request,onEvent=()=>{},shouldStop=()=>false,retryBlocked=false,rateDir}){
   const cfg=interviewSettings(settings),paths=interviewPaths(outputDir);
   if(!cfg.enabled)return {status:'disabled'};
   if(!taskId)throw Error('面经采集缺少任务ID');
@@ -151,19 +163,20 @@ export async function collectNowcoderInterviews({taskId,outputDir,settings,reque
       return snapshot;
     };
     const adapterRecovery=legacySearchFailure(state.blocked)&&state.searchContractVersion!==searchContractVersion;
-    const recovered=isStaleTransientBlock(state.blocked)||adapterRecovery?{...state.blocked}:null;
+    const recovered=state.blocked&&(retryBlocked||isStaleTransientBlock(state.blocked)||adapterRecovery)?{...state.blocked}:null;
     if(recovered){
       state={...state,blocked:null,recoveredAt:new Date().toISOString(),
         recoveries:[...(state.recoveries||[]),{code:recovered.code,message:recovered.message,blocked_at:recovered.at,at:new Date().toISOString()}].slice(-5),
         recoveryRetries:Number(state.recoveryRetries||0)+1};
       await persist('running');
       if(adapterRecovery)state.searchContractVersion=searchContractVersion;
-      onEvent(adapterRecovery?'[面经流程] 搜索适配器已更新，本次手动采集从原断点复检，不清除已有正文':`[面经流程] 连通性告警已过观察窗（${recovered.code}），自动重试并沿用现有断点`);
+      onEvent(retryBlocked?`[面经流程] 用户手动续采（${recovered.code}），沿用现有断点，站点冷却规则保留`:adapterRecovery?'[面经流程] 搜索适配器已更新，本次手动采集从原断点复检，不清除已有正文':`[面经流程] 连通性告警已过观察窗（${recovered.code}），自动重试并沿用现有断点`);
     }
     if(state.blocked){reason=state.blocked.message;return persist('blocked',{errorCode:state.blocked.code,recoverable:isTransientFailureCode(state.blocked.code)});}
-    const http=request||createPoliteHttpClient({stateDir:process.env.JOB_HTTP_RATE_DIR||path.join(paths.directory,'shared_rate'),minimumIntervalMs:4000,jitterMs:700,attempts:1});
+    const paused=()=>shouldStop()||interviewPauseRequested(outputDir,taskId);
+    const http=request||createPoliteHttpClient({stateDir:rateDir||process.env.JOB_HTTP_RATE_DIR||path.join(paths.directory,'shared_rate'),minimumIntervalMs:4000,jitterMs:700,attempts:1,fetchImpl:(...args)=>{if(paused())throw failure('已暂停','cancelled');return fetch(...args);}});
     const get=async(endpoint,options={})=>{
-      if(shouldStop())throw failure('已暂停','cancelled');
+      if(paused())throw failure('已暂停','cancelled');
       if(cfg.maxRequests!==null&&requests>=cfg.maxRequests)throw failure('本轮面经请求预算已用完','request_budget');
       requests++;state.requests++;
       const response=await http(base+endpoint,{...options,headers:{'content-type':'application/json',origin:'https://www.nowcoder.com',referer:'https://www.nowcoder.com/search/all',...options.headers}});
@@ -186,6 +199,7 @@ export async function collectNowcoderInterviews({taskId,outputDir,settings,reque
       posts.set(post.id,{...normalized,query_keywords:post.query_keywords});await persist('running');
     };
     try{
+      if(paused())throw failure('已暂停','cancelled');
       onEvent('[面经流程] 牛客公开搜索 → 去重保存 → 详情补全 → 时效影响力排名');
       await persist('running');
       for(const post of posts.values())if(post.content_status!=='detail')await detail(post);
@@ -228,10 +242,10 @@ export async function collectNowcoderInterviews({taskId,outputDir,settings,reque
       const budget=['request_budget','cancelled','TASK_PAUSED'].includes(error.code);
       const errorCode=channelErrorDiagnostic([error]).code;
       if(!budget)state.blocked={code:errorCode,message:error.message,at:new Date().toISOString(),recoverable:isTransientFailureCode(errorCode)};
-      const result=await persist(budget?'budget_paused':'blocked',{errorCode});
+      const result=await persist(['cancelled','TASK_PAUSED'].includes(error.code)?'paused':budget?'budget_paused':'blocked',{errorCode});
       onEvent(`[面经流程] 已停止：${error.message}；已保存数据与断点保留`);
       if(['ENOSPC','EIO','EACCES','EPERM','RESOURCE_PRESSURE'].includes(error.code))throw error;
       return result;
     }finally{if(!stopped)phase='idle';}
-  },{interval:1000,shouldStop});
+  },{interval:1000,shouldStop,onWait:()=>{throw failure('牛客面经已有采集进程，请等待暂停完成','already_running');}});
 }

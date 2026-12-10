@@ -10,7 +10,7 @@ installWordCloudInteractions();
 import {mergeLiveProgress, collectionProgress,collectionStatusLabel,collectionTaskSummary} from './collection-progress.js?v=20261026-statistics';
 import {renderCollectionDashboard} from './collection-dashboard.js?v=20261207-page-batch';
 import {formatCollectionFlowLog} from './collection-flow-log.js?v=20261026-statistics';
-import {renderInterviewPanel,installInterviewTools} from './interview-tools.js?v=20261124-no-labeling';
+import {renderInterviewPanel,installInterviewTools} from './interview-tools.js?v=20261211-channel-controls';
 import { fetchJsonWithTimeout } from './http-client.js?v=20261118-usage-only';
 import {installInsightClassifier} from './insight-classifier.js?v=20261118-usage-only';
 import {installInsightTrainingQueue} from './insight-training-queue.js?v=20261118-usage-only';

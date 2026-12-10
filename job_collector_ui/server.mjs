@@ -77,6 +77,7 @@ import {createInsightReportCache} from '../work/insight-report-cache.mjs';
 import {createKnowledgeSnapshot} from '../work/knowledge-snapshot-worker.mjs';
 import {createInsightReportSnapshots,insightSnapshotContext} from '../work/insight-report-snapshots.mjs';
 import {interviewSettings,readInterviewSnapshot,interviewPaths} from '../work/nowcoder_interviews.mjs';
+import {createInterviewCollectionControl} from '../work/interview_collection_control.mjs';
 import {createInterviewKnowledgeStore} from '../work/job_assistant_interviews.mjs';
 import {handleRetiredInterviewClassifier as handleInterviewClassifier} from '../work/interview-classifier-retired.mjs';
 
@@ -88,6 +89,7 @@ await acquireBackendOwner(dataDir);
 const taskDataDir = path.join(dataDir, 'tasks');
 const logDir = path.join(dataDir, 'logs');
 const tasksPath = path.join(dataDir, 'tasks.json');
+const interviewControl=createInterviewCollectionControl({rateDir:process.env.JOB_HTTP_RATE_DIR||path.join(dataDir,'http_rate_limits'),onEvent:(id,message)=>appendLog(id,message+'\n')});
 // Collectors may still read existing sessions; interactive login management is retired.
 const platformStatusPath = path.join(dataDir, 'platform_sessions', '登录会话状态.json');
 const taskBackupRoot=path.resolve(process.env.JOB_TASK_BACKUP_ROOT||(process.env.JOB_UI_DATA_DIR?path.join(dataDir,'task_backups'):path.join(os.homedir(),'.job-collector','task-backups')));
@@ -1120,11 +1122,20 @@ const server = http.createServer(async (req, res) => {
         return json(res,200,{ok:true,task:await publicTask(item)});
       }finally{startingStages.delete(item.id);}
     }
-    const interviewMatch=pathname.match(/^\/api\/tasks\/([^/]+)\/interviews$/);
+    const interviewMatch=pathname.match(/^\/api\/tasks\/([^/]+)\/interviews(?:\/(control))?$/);
     if(interviewMatch){
       const requester=new URL('http://'+req.headers.host);
       if(!['localhost','127.0.0.1'].includes(requester.hostname)||req.headers['sec-fetch-site']==='cross-site'||req.headers.origin&&req.headers.origin!==requester.origin)return json(res,403,{error:'面经仅允许当前本机工作台访问'});
       const item=taskById(tasks,interviewMatch[1]);if(!item)return json(res,404,{error:'任务不存在'});
+      if(interviewMatch[2]){
+        if(req.method!=='POST')return json(res,405,{error:'仅支持 POST'});
+        if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))return json(res,415,{error:'请使用JSON操作'});
+        const body=await bodyJson(req);
+        if(!body||Object.keys(body).some(k=>k!=='action'))return json(res,400,{error:'面经操作参数无效'});
+        await assertTaskOutputOwnership(item);
+        try{return json(res,202,await interviewControl.command(item,body.action));}
+        catch(error){return json(res,error.status||409,{error:error.message});}
+      }
       if(req.method==='GET'){
         const offset=Number(requestUrl.searchParams.get('offset')||0),limit=Number(requestUrl.searchParams.get('limit')||20);
         if(!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<1||limit>100)return json(res,400,{error:'分页参数无效'});
@@ -1135,6 +1146,7 @@ const server = http.createServer(async (req, res) => {
         if(active.has(item.id)||startingStages.has(item.id)||pipelineRuns.has(item.id)||['running','stopping'].includes(item.status))return json(res,409,{error:'请在当前任务停止后修改面经配置'});
         const body=await bodyJson(req);
         if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(key=>!['enabled','keywords','maxPages','maxPosts','maxRequests','halfLifeDays','retryBlocked'].includes(key)))return json(res,400,{error:'面经配置参数无效'});
+        if(interviewControl.running(item.id)||['running','stopping'].includes((await readInterviewSnapshot(item)).status))return json(res,409,{error:'请先暂停牛客面经再修改配置'});
         const settings=interviewSettings({...item.interviews,...body,...(Object.hasOwn(body,'maxRequests')?{requestBudgetMode:'custom',collectionLimitVersion:2}:{}),roleKey:item.label},{keywords:item.keywords,roleKey:item.label});
         if(active.has(item.id)||startingStages.has(item.id)||pipelineRuns.has(item.id)||['running','stopping'].includes(item.status))return json(res,409,{error:'任务已开始，请停止后再修改'});
         startingStages.add(item.id);
@@ -1267,7 +1279,7 @@ const server = http.createServer(async (req, res) => {
             const finished=await channelVerification.finish(task,platform);
             if(finished.state!=='verified')return json(res,200,finished);
             const marked=await markChannelReady(task,platform,{state:'verified',rateDir:path.join(dataDir,'http_rate_limits')});
-            return json(res,200,{...finished,...marked,message:'官网搜索已核验，可单独继续采集'});
+            return json(res,200,{...finished,...marked,message:finished.browserClosed?'官网搜索已核验，51job 采集浏览器已关闭，可单独继续采集':'官网搜索已核验，可单独继续采集'});
           });
         }
         if(action==='close'){

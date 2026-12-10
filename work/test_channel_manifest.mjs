@@ -147,13 +147,16 @@ test('observed website success can finish with a missing channel; an unverified 
   page.url=()=>url;page.goto=async value=>{url=value;};page.bringToFront=async()=>{};
   page.locator=()=>({filter(){return this;},allInnerTexts:async()=>[],innerText:async()=> '岗位列表'});
   context.pages=()=>[page];context.close=async()=>{closed++;context.emit('close');};
+  let windowClosed=0;context.closeManagedWindow=async()=>{windowClosed++;};
   const manager=createChannelVerification({openContext:async()=>({context,owned:true,release:async()=>{}})});
   await manager.open(f.task,'job51',f.config,f.manifest,{mode:'collector'});
   await assert.rejects(manager.finish(f.task,'job51'),/尚未观察到官网搜索成功/);
   assert.deepEqual((await read(f.file)).platforms,{});
   page.emit('response',{url:()=> 'https://we.51job.com/api/job/search-pc',status:()=>200,json:async()=>({status:'1',resultbody:{job:{totalCount:1,items:[{jobId:'1'}]}}})});
   for(let attempt=0;attempt<100&&manager.status(f.task.id).job51?.state!=='ready';attempt++)await new Promise(resolve=>setTimeout(resolve,5));
-  const result=await manager.finish(f.task,'job51');assert.equal(result.state,'verified');assert.ok(result.verifiedAt);assert.equal(closed,1);
+  const closeWindow=context.closeManagedWindow;context.closeManagedWindow=async()=>{throw Error('窗口关闭失败');};
+  await assert.rejects(manager.finish(f.task,'job51'),/窗口关闭失败/);assert.notEqual((await readChannelVerification(f.task)).job51?.state,'verified');assert.equal(windowClosed,0);context.closeManagedWindow=closeWindow;
+  const result=await manager.finish(f.task,'job51');assert.equal(result.state,'verified');assert.ok(result.verifiedAt);assert.equal(closed,1);assert.equal(windowClosed,1);assert.equal(result.browserClosed,true);
   assert.deepEqual((await read(f.file)).platforms,{job51:{errors:[]}});assert.equal((await readChannelVerification(f.task)).job51.state,'verified');
 });
 
@@ -179,6 +182,12 @@ test('real HTTP confirmation accepts missing summaries and preserves unverified 
     assert.equal(await fs.readFile(file,'utf8'),before);
     assert.deepEqual(Object.keys((await read(file)).platforms),['job51']);
     assert.equal((await fetch(base+'/api/tasks').then(r=>r.json())).activeCount,0);
+    const interviewRoute=`/api/tasks/${encodeURIComponent(task.id)}/interviews/control`;
+    const paused=await post(interviewRoute,{action:'pause'});assert.equal(paused.status,202);
+    const interviewView=await fetch(base+`/api/tasks/${encodeURIComponent(task.id)}/interviews`).then(r=>r.json());
+    assert.equal(interviewView.status.status,'paused');assert.equal(interviewView.total,0);
+    const invalidControl=await post(interviewRoute,{action:'delete'});assert.equal(invalidControl.status,400);
+    const crossOrigin=await fetch(base+interviewRoute,{method:'POST',headers:{'content-type':'application/json',origin:'https://unrelated.example'},body:JSON.stringify({action:'resume'})});assert.equal(crossOrigin.status,403);
     assert.doesNotMatch(logs,/▶ 多平台/);
   }finally{child.kill();if(child.exitCode===null)await new Promise(resolve=>child.once('exit',resolve));}
 });

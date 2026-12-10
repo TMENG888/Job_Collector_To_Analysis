@@ -162,6 +162,19 @@ export async function connectManagedContext(key,{lease=true,existingOnly=false,t
     const context=browser.contexts()[0];if(!context)throw Error('受管理浏览器没有默认会话');
     let released=false;
     const close=async()=>{if(released)return;released=true;try{await browser.close();}finally{await releaseLease?.();}};
-    return new Proxy(context,{get(target,prop){if(prop==='close')return close;if(prop==='managedSession')return entry;const value=Reflect.get(target,prop,target);return typeof value==='function'?value.bind(target):value;}});
+    const closeManagedWindow=async()=>{
+      if(!lease||released)throw Error('关闭窗口需要当前采集会话租约');
+      const current=await managedBrowserState(key);
+      if(!current||current.session_id!==entry.session_id||current.browser_ws!==entry.browser_ws)throw Error('浏览器会话已改变，未关闭其他窗口');
+      const session=await browser.newBrowserCDPSession();
+      await session.send('Browser.close');
+      for(let i=0;i<40;i++){
+        const live=await managedBrowserState(key);
+        if(!live||live.session_id!==entry.session_id)return {closed:true,platform:key};
+        await sleep(100);
+      }
+      throw Error('关闭请求已发送，但窗口仍连接，请核对后重试');
+    };
+    return new Proxy(context,{get(target,prop){if(prop==='close')return close;if(prop==='closeManagedWindow')return closeManagedWindow;if(prop==='managedSession')return entry;const value=Reflect.get(target,prop,target);return typeof value==='function'?value.bind(target):value;}});
   }catch(error){await browser?.close().catch(()=>{});await releaseLease?.();throw error;}
 }

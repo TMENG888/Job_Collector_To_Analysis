@@ -148,12 +148,17 @@ export function createCollectorChannelVerification({openContext=openOwnedContext
       else{const {guard}=await import('./browser_channel_common.mjs');await guard(entry.page);}
       await ensureChannelManifest(task,platform);
       const verifiedAt=entry.verifiedAt;
+      let browserClosed=false;
+      if(platform==='job51'){
+        if(typeof entry.context.closeManagedWindow!=='function')throw fail('当前连接不能安全关闭该渠道窗口，请重新打开验证窗口');
+        await entry.context.closeManagedWindow();browserClosed=true;
+      }
       await updateChannelManifest(task,manifest=>{
         const channel=manifest.platforms[platform];
         channel.errors=(channel.errors||[]).map(error=>requiresManual(error)&&!error.resolved_at?{...error,resolved_at:verifiedAt,resolution:'manual_website_search'}:error);
       });
       await closeEntry(entry);
-      return {state:'verified',platform,verifiedAt,message:'官网搜索已核验，会话已保留；请手动续采，站点冷却期不变'};
+      return {state:'verified',platform,verifiedAt,browserClosed,message:browserClosed?'官网搜索已核验，51job 采集浏览器已关闭，登录资料保留':'官网搜索已核验，会话已保留；请手动续采，站点冷却期不变'};
     },
     async recheck(task,platform,config,manifest){
       try{
