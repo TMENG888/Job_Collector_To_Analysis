@@ -113,7 +113,7 @@ function beginMessageEdit(item,message,hasAttachment=false,focus=true){
   if(messageEdit?.item===item){messageEdit.editor.focus();return;}
   endMessageEdit(false);
   const following=[];
-  for(let next=item.nextElementSibling;next;next=next.nextElementSibling){following.push({item:next,hidden:next.classList.contains('hidden'),inert:next.inert});next.classList.add('hidden');next.inert=true;}
+  for(let next=item.nextElementSibling;next;next=next.nextElementSibling)following.push({item:next,hidden:next.classList.contains('hidden'),inert:next.inert});
   const conditions=document.querySelector('#assistantConditions');
   const edit={item,editor:null,following,hasAttachment,conditionsHidden:conditions.hidden};messageEdit=edit;conditions.hidden=true;
   edit.editor=createMessageEditor(item,{text:message,hasAttachment,onSend:()=>submit(edit),onCancel:()=>{endMessageEdit();notice('已取消编辑。');}});
@@ -366,12 +366,16 @@ async function submit(edit=null){
   };
   const pending=bubble('assistant','正在处理这一轮任务…');pending.classList.add('assistant-pending');
   pending.querySelector('.assistant-message-actions')?.remove();
-  messagePrompts.set(pending,{message,hasAttachment:sentAttachments.length>0});scrollToLatest(true);
+  messagePrompts.set(pending,{message,hasAttachment:sentAttachments.length>0});
   const live=createLiveAssistantRun(pending,{labels:toolNames,renderMarkdown:setAssistantMarkdown,onUpdate:()=>scrollToLatest()});
   streamController=new AbortController();busy=true;controls();
-  // Show the submitted question while the assistant works; retain the editor
-  // and hidden history until the server returns a saved turn or rejects it.
-  if(edit){displayEditedMessage(message,{message,hasAttachment:edit.hasAttachment});edit.editor.setSubmitted(true);controls();}
+  // Replace the visible branch immediately, keeping its DOM for failure/stop rollback.
+  if(edit){
+    for(const row of edit.following){row.item.classList.add('hidden');row.item.inert=true;}
+    user.after(pending);
+    displayEditedMessage(message,{message,hasAttachment:edit.hasAttachment});edit.editor.setSubmitted(true);controls();
+  }
+  scrollToLatest(true);
   if(!edit){form.elements.message.value='';pendingAttachments=[];syncAttachments();renderAttachment();rememberDraft();}resizeComposer();document.querySelector('#assistantNotice').textContent=modelConfigured?'Agent正在规划工具；写操作需要确认':'正在使用本地规则与系统工具';
   try{const turn=await requestChat(body,event=>{live.event(event);if(event.type==='preparation_card'){let section=pending.querySelector('[data-live-preparation]');if(!section){section=document.createElement('div');section.dataset.livePreparation='';pending.querySelector('.assistant-live-run').append(section);}if(!section.querySelector(`[data-preparation-card="${CSS.escape(event.action.id)}"]`)){section.insertAdjacentHTML('beforeend',preparationCardHtml(event.action));for(const b of section.querySelectorAll('button'))b.disabled=true;}}},streamController.signal);const previous=conversationId;conversationId=turn.conversationId;conversationRevision=turn.session?.updated||0;saveActive();drafts.delete(previous);
     if(turn.turnId)user.dataset.turnId=turn.turnId;
@@ -388,7 +392,7 @@ async function submit(edit=null){
     else document.querySelector('#assistantHistoryNotice').textContent='本轮服务未保存历史，请检查服务版本。';
     if(turn.result?.action&&turn.result.mode!=='workspace')await syncActionCards();document.querySelector('#assistantNotice').textContent=turn.assistant_flow_version>=4?'回答完成':'回答完成 · 后台需要更新';}
   catch(error){live.stop();const errorText=`本轮未完成：${error.message}。请先核对任务状态再重新提问，不会自动重复调用模型或执行工具。`;
-    if(edit&&messageEdit===edit){pending.remove();displayEditedMessage(originalText,originalPrompt);edit.editor.setSubmitted(false);edit.editor.showError(errorText+' 修改内容已保留。');}
+    if(edit&&messageEdit===edit){pending.remove();for(const row of edit.following){row.item.classList.toggle('hidden',row.hidden);row.item.inert=row.inert;}displayEditedMessage(originalText,originalPrompt);edit.editor.setSubmitted(false);edit.editor.showError(errorText+' 修改内容已保留。');}
     else{setAssistantMarkdown(pending.querySelector('.assistant-message-text'),errorText);addMessageActions(pending,{role:'assistant',text:errorText,notify:notice,onRetry:()=>restoreSubmittedDraft(message,sentAttachments)});}
     document.querySelector('#assistantNotice').textContent='本轮已停止或失败，请先核对任务状态。';}
   finally{streamController=null;if(body.resume)body.resume='';pending.classList.remove('assistant-pending');busy=false;controls();resizeComposer();if(edit&&messageEdit===edit){edit.editor.focus();edit.item.scrollIntoView({block:'nearest'});}else form.elements.message.focus();}
