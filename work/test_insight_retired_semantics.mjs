@@ -51,8 +51,9 @@ test('incremental extraction accepts two-tag responses without requiring or publ
   assert.throws(()=>validateExtraction({jobs:[{...output.jobs[0],fit:'include'}]},batch),/不得重新分类/);
 });
 
-test('joint service compiles a frozen legacy schema and saves only two-tag responses without paid retry',async()=>{
-  const dir=await fs.mkdtemp('E:/Codex/temp/20261111-remove-clouds/joint-'),frozen=schema(true);
+test('legacy joint flag starts classification only and preserves the frozen schema',async()=>{
+  await fs.mkdir('E:/Codex/temp/20261210-classification-only/legacy',{recursive:true});
+  const dir=await fs.mkdtemp('E:/Codex/temp/20261210-classification-only/legacy/test-'),frozen=schema(true);
   const document={id:'legacy-schema',schema:frozen,sha256:schemaHash(frozen)},inputFile='kb://task/two-tag-test';
   const rows=Array.from({length:120},(_,i)=>({job_name:'应用开发工程师',company_name:'独立公司'+i,job_description:`岗位职责：负责应用开发、接口研发与质量保障，完成编号${i}项目的上线交付与维护，建立开发规范和日志排查流程。任职要求：熟悉Python，理解数据库技术与接口设计，具备独立解决复杂问题的能力。`,knowledge_key:'K'+i}));
   let calls=0;
@@ -60,14 +61,13 @@ test('joint service compiles a frozen legacy schema and saves only two-tag respo
     calls++;const request=JSON.parse(options.body);assert.equal(request.model,'qwen3.8-flash');assert.doesNotMatch(request.messages[0].content,/"domains"|"industries"/);
     if(calls>1)return {ok:false,status:401};
     const jobs=JSON.parse(request.messages[1].content).jobs;
-    const labels=jobs.map(job=>({id:job.id,label:'include',evidence_id:job.classification_evidence_options[0].id,skills:[],tasks:[]}));
+    const labels=jobs.map(job=>({id:job.id,label:'include',evidence_id:job.evidence_options[0].id}));
     return {ok:true,json:async()=>({usage:{prompt_tokens:100,completion_tokens:30},choices:[{finish_reason:'stop',message:{content:JSON.stringify({labels})}}]})};
   }});
   const run=await service.start({inputFile,role,sampleCount:120,budget:1,jointAnnotations:true});
   let state;
   for(let attempt=0;attempt<200;attempt++){state=await service.status(inputFile,role);if(!state.busy)break;await new Promise(resolve=>setTimeout(resolve,20));}
-  assert.equal(state.busy,false);assert.equal(state.run.status,'failed');assert.equal(calls,2);assert.equal(state.run.labeled,1);
-  const partial=JSON.parse(await fs.readFile(path.join(dir,'classifier',run.id,'semantic-partial.json'),'utf8'));
-  assert.equal(partial.rows.length,1);assert.ok(!('domains'in partial.rows[0]));assert.ok(!('industries'in partial.rows[0]));
-  assert.deepEqual(state.run.semanticFields,['skills','tasks']);assert.equal(schemaHash(document.schema),document.sha256);
+  assert.equal(state.busy,false);assert.equal(state.run.status,'failed');assert.equal(calls,2);assert.equal(state.run.labeled,5);
+  for(const name of ['semantic-partial.json','uie-training-spans.json'])await assert.rejects(fs.access(path.join(dir,'classifier',run.id,name)),{code:'ENOENT'});
+  assert.deepEqual(state.run.semanticFields,[]);assert.equal(state.run.jointAnnotations,false);assert.equal(state.capabilities.jointAnnotations,false);assert.equal(schemaHash(document.schema),document.sha256);
 });

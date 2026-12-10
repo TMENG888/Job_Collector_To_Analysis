@@ -48,9 +48,9 @@ export function createInsightTrainingQueue({directory,service,pollMs=1000,now=()
       await update(id,{retrieval:preview.sampling?.retrieval,library:preview.sampling?.library,sampling:preview.sampling,annotationReadiness:preview.annotationReadiness,semanticRecall:preview.semanticRecall,semanticUsage:sumUsage(job.semanticUsage,preview.semanticRecall?.usage)});
       if(!preview.canStart){await update(id,{status:['needs_semantic_validation','needs_semantic_preparation','needs_query_embedding','index_processing','index_unavailable'].includes(preview.annotationReadiness?.status)?'needs_validation':'needs_samples',message:preview.annotationReadiness?.message||'可用去重样本不足500条或疑似正例不足143条，保留任务和已起草规范，不继续标注付费'});return;}
       check();
-      run=await service.start({...scope,sampleCount:job.sampleCount,jointAnnotations:true,trainingScope:job.trainingScope||'all',trainingKeywords:job.keywords||'',budget:job.labelBudget});
+      run=await service.start({...scope,sampleCount:job.sampleCount,jointAnnotations:false,trainingScope:job.trainingScope||'all',trainingKeywords:job.keywords||'',budget:job.labelBudget});
       }
-      await update(id,{status:'labeling',runId:run.id,message:'Qwen联合标注，随后训练与隔离评测'});
+      await update(id,{status:'labeling',runId:run.id,message:'Qwen岗位分类标注，随后训练与隔离评测'});
       const deadline=Date.now()+2*60*60*1000;
       while(Date.now()<deadline){
         const current=await service.run(run.id);if(!current)throw Error('训练运行记录丢失，停止追踪，不重新付费启动');

@@ -13,9 +13,9 @@ import {prepareClassifierInput,prepareClassifierInputV2,createRoleClassifierMatc
 import {renameWithSharingRetry} from './collector_storage.mjs';
 import {redactClassifierText as redact} from './insight-classifier-input.mjs';
 import {roleClassifier,supervisedRoleFamilies} from './role-classifier-registry.mjs';
-import {semanticRowKey,semanticEvidence,semanticLabelFields} from './insight-semantic-contract.mjs';
-import {jointAnnotationPrompt,validateJointSemantics,summarizeJointSemantics} from './insight-joint-annotation.mjs';
-import {createAnnotationSchemas,compileAnnotationSchema,normalizeSchemaSemantics,schemaHash} from './insight-annotation-schema.mjs';
+import {semanticRowKey} from './insight-semantic-contract.mjs';
+import {summarizeJointSemantics} from './insight-joint-annotation.mjs';
+import {createAnnotationSchemas,compileAnnotationSchema,schemaHash} from './insight-annotation-schema.mjs';
 import {sampleInsightCandidates,assessTrainingLabels,assessAnnotationCandidates,trainingKeywords,CLASSIFIER_SAMPLE_COUNT} from './insight-sampling.mjs';
 import {readLibraryTrainingPool} from './insight-training-retrieval.mjs';
 import {createTrainingSemanticRecall,selectSemanticTrainingSamples} from './training-semantic-recall.mjs';
@@ -61,7 +61,7 @@ export function candidateRows(rows){
     const title=redact(row.job_name??row['岗位名称']),body=redact(row.job_description??row['岗位描述']);
     const input=prepareClassifierInput({job_name:title,job_description:body});
     const id=hash([title,body]);
-    return {id,title,body,body_chars:input.body_chars,text:input.text,training_text_v2:prepareClassifierInputV2({job_name:title,job_description:body}).text,model_body:input.duties,semantic_key:semanticRowKey(row),semantic_options:semanticEvidence(row),company:String(row.company_id||row.company_name||row['公司名称']||'').trim(),source_key:row.knowledge_key||'',content_hash:row.knowledge_hash||''};
+    return {id,title,body,body_chars:input.body_chars,text:input.text,training_text_v2:prepareClassifierInputV2({job_name:title,job_description:body}).text,model_body:input.duties,semantic_key:semanticRowKey(row),company:String(row.company_id||row.company_name||row['公司名称']||'').trim(),source_key:row.knowledge_key||'',content_hash:row.knowledge_hash||''};
   }).filter(r=>{const key=r.body.replace(/\s+/g,'').toLowerCase();if(!r.title||r.body_chars<80||r.body_chars>9000||seen.has(key))return false;seen.add(key);return true;}).sort((a,b)=>a.id.localeCompare(b.id));
 }
 export function sampleClassifierRows(source,background,count,options={}){
@@ -256,7 +256,7 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
     const totals=history.filter(Boolean).reduce((n,r)=>({runs:n.runs+1,promptTokens:n.promptTokens+r.promptTokens,completionTokens:n.completionTokens+r.completionTokens,costEstimate:n.costEstimate+r.costEstimate}),{runs:0,promptTokens:0,completionTokens:0,costEstimate:0});
     const schemaState=await schemas.status(inputFile,role);
     const schemaSummary=doc=>doc?{id:doc.id,parentDraftId:doc.parentDraftId,version:doc.version,sha256:doc.sha256,usage:doc.usage,approvalMode:doc.approvalMode||'human'}:null;
-    return {credentials:await credentials.status(),run:await result(run),totals,analysis,activeModel:selected,screeningModel:selected||released?.metadata||null,annotationSchema:schemaState?{busy:schemaState.busy,draft:schemaSummary(schemaState.draft),approved:schemaSummary(schemaState.approved)}:null,screening:{mode:experiment?'experimental-lr':'supervised-only',ready:!!(selected||released),source:selected?'qwen-trained':released?'released-supervised':'none',role:role||selected?.role||'',algorithm:'TF-IDF＋逻辑回归',version:selected?.version||released?.metadata.version||null,threshold:selected?.threshold??released?.metadata.threshold??null,error:selectionError||(!selected&&!released?'尚无合格专用分类器；已完成候选可用于全量试分析':'')},busy:!!active||externalBusy||!!schemaState?.busy,capabilities:{annotationSchemas:true,samplingPreview:true,jointAnnotations:!!publishJoint,savedAnnotations:!!publishJoint,semanticReferences:false,training:true,candidateTrial:true,semanticFields:semanticLabelFields,resume:true,validationRetryLimit:1,annotationConcurrency:requestConcurrency},pricing:{...QWEN_PRICING,basis:'公开短上下文单价估算，非账单；实际以百炼业务空间账单为准'},limits:{minSamples:experiment?120:CLASSIFIER_SAMPLE_COUNT,maxSamples:experiment?2000:CLASSIFIER_SAMPLE_COUNT,defaultSamples:CLASSIFIER_SAMPLE_COUNT,fixedSamples:!experiment,costLimit:false}};
+    return {credentials:await credentials.status(),run:await result(run),totals,analysis,activeModel:selected,screeningModel:selected||released?.metadata||null,annotationSchema:schemaState?{busy:schemaState.busy,draft:schemaSummary(schemaState.draft),approved:schemaSummary(schemaState.approved)}:null,screening:{mode:experiment?'experimental-lr':'supervised-only',ready:!!(selected||released),source:selected?'qwen-trained':released?'released-supervised':'none',role:role||selected?.role||'',algorithm:'TF-IDF＋逻辑回归',version:selected?.version||released?.metadata.version||null,threshold:selected?.threshold??released?.metadata.threshold??null,error:selectionError||(!selected&&!released?'尚无合格专用分类器；已完成候选可用于全量试分析':'')},busy:!!active||externalBusy||!!schemaState?.busy,capabilities:{annotationSchemas:true,samplingPreview:true,jointAnnotations:false,savedAnnotations:!!publishJoint,semanticReferences:false,training:true,candidateTrial:true,semanticFields:[],resume:true,validationRetryLimit:1,annotationConcurrency:requestConcurrency},pricing:{...QWEN_PRICING,basis:'公开短上下文单价估算，非账单；实际以百炼业务空间账单为准'},limits:{minSamples:experiment?120:CLASSIFIER_SAMPLE_COUNT,maxSamples:experiment?2000:CLASSIFIER_SAMPLE_COUNT,defaultSamples:CLASSIFIER_SAMPLE_COUNT,fixedSamples:!experiment,costLimit:false}};
   }
   async function runTraining(run){
     if(trainRunner)return trainRunner(path.join(directory,run.id));
@@ -273,18 +273,20 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
       key=await credentials.load();
       const frozenSchema=JSON.parse(await fs.readFile(path.join(directory,run.id,'annotation-schema.json'),'utf8'));
       if(!frozenSchema.schema||frozenSchema.sha256!==run.annotationSchema.sha256||schemaHash(frozenSchema.schema)!==run.annotationSchema.sha256)throw Error('运行规范快照校验失败，未调用Qwen');
-      const basePrompt=run.jointAnnotations?jointAnnotationPrompt:systemPrompt;
-      const annotationPrompt=compileAnnotationSchema(basePrompt,frozenSchema.schema);
+      // Historic paid responses retain their D-prefixed evidence IDs. New calls,
+      // including resumed runs, only request classification labels.
+      if(run.jointAnnotations)await update(run,{legacyJointRequestsThrough:run.requestsStarted||0,jointAnnotations:false,semanticFields:[],typedAnnotationsVersion:null,semanticStatus:'archived'});
+      const annotationPrompt=compileAnnotationSchema(systemPrompt,frozenSchema.schema,{classificationOnly:true});
       const runDir=path.join(directory,run.id),savedSelection=await read(path.join(runDir,'sampling.json'),null);
       let source,selected;
       if(savedSelection){selected=savedSelection;source={total:savedSelection.sourceRows,scannedRows:run.scannedRows,rows:[]};}
       else{
         ({source,selected}=await selectTrainingRows(run.inputFile,run.role,run.requestedSamples,frozenSchema,{trainingScope:run.trainingScope,keywords:run.trainingKeywords,signal,allowCompute:true}));
-        await save(path.join(runDir,'sampling.json'),{...selected,inputFile:run.inputFile,sourceRows:source.total,semanticSourceKeys:candidateRows(source.rows).map(r=>r.semantic_key)});
+        await save(path.join(runDir,'sampling.json'),{...selected,inputFile:run.inputFile,sourceRows:source.total});
       }
-      const oldSamples=await read(path.join(runDir,'samples.json'),{samples:[]}),oldSemantic=await read(path.join(runDir,'semantic-partial.json'),{rows:[]});
-      const progress=await read(path.join(runDir,'checkpoint.json'),{version:1,labeled:oldSamples.samples,semanticRows:oldSemantic.rows,skipped:[],errors:[],attempts:{},handledRequests:run.jointAnnotations?oldSamples.samples.length:Math.ceil(oldSamples.samples.length/5)});
-      const labeled=progress.labeled,semanticRows=progress.semanticRows,sourceKeys=new Set(savedSelection?.semanticSourceKeys||(savedSelection?selected.samples.filter(s=>s.sampling?.stratum!=='background_fallback').map(s=>s.semantic_key):candidateRows(source.rows).map(r=>r.semantic_key)));
+      const oldSamples=await read(path.join(runDir,'samples.json'),{samples:[]});
+      const progress=await read(path.join(runDir,'checkpoint.json'),{version:1,labeled:oldSamples.samples,skipped:[],errors:[],attempts:{},handledRequests:run.legacyJointRequestsThrough?oldSamples.samples.length:Math.ceil(oldSamples.samples.length/5)});
+      const labeled=progress.labeled;
       const sampleMap=new Map(selected.samples.map(s=>[s.id,s]));
       if(selected.inputFile&&selected.inputFile!==run.inputFile||progress.samplingHash&&progress.samplingHash!==hash(selected.samples))throw Error('固定样本快照校验失败，未继续付费');
       progress.samplingHash=hash(selected.samples);progress.consecutiveSkipped=0;
@@ -292,29 +294,21 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
       const checkpoint=async()=>{
         await save(path.join(runDir,'checkpoint.json'),progress);
         await save(path.join(runDir,'samples.json'),{id:run.id,role:run.role,model:run.model,annotation:run.model+' API pseudo-labels',annotationSchema:run.annotationSchema,sampling:run.sampling,samples:labeled});
-        if(run.jointAnnotations){
-          await save(path.join(runDir,'semantic-partial.json'),{rows:semanticRows});
-          const sources=new Map(selected.samples.map(s=>[s.semantic_key,s]));
-          const documents=semanticRows.filter(r=>r.typed_spans&&sources.has(r.key)).map(r=>({id:r.key,kind:'jd',role:run.role,text:sources.get(r.key).body,spans:Object.fromEntries(Object.entries(r.typed_spans).filter(([,v])=>Array.isArray(v)).map(([field,spans])=>[field,spans.map(({text,start,end})=>({text,start,end}))])),source_sample_id:sources.get(r.key).id,model:run.model,annotation:'model-assisted; requires review and grouped split before UIE training'}));
-          await save(path.join(runDir,'uie-training-spans.json'),{version:'matching-typed-spans-v1',offset_encoding:'UTF-16',documents});
-        }
         await save(path.join(runDir,'validation-errors.json'),{errors:progress.errors,skipped:progress.skipped});
-        await update(run,{labeled:labeled.length,skipped:progress.skipped.length,processed:labeled.length+progress.skipped.length,validationFailures:progress.errors.length,retryRequests:run.retryRequests||0,positive:labeled.filter(s=>s.label==='include').length,negative:labeled.filter(s=>s.label==='exclude').length,review:labeled.filter(s=>s.label==='review').length,trainingReadiness:assessTrainingLabels(labeled,run.requestedSamples,{experiment}),...(run.jointAnnotations?{semanticProcessed:semanticRows.length,semanticAccepted:semanticRows.filter(r=>r.fit==='include').length,semanticSummary:summarizeJointSemantics(semanticRows)}:{})});
+        await update(run,{labeled:labeled.length,skipped:progress.skipped.length,processed:labeled.length+progress.skipped.length,validationFailures:progress.errors.length,retryRequests:run.retryRequests||0,positive:labeled.filter(s=>s.label==='include').length,negative:labeled.filter(s=>s.label==='exclude').length,review:labeled.filter(s=>s.label==='review').length,trainingReadiness:assessTrainingLabels(labeled,run.requestedSamples,{experiment})});
       };
       await update(run,{status:'labeling',message:'按固定样本继续标注；格式或接口临时异常重试一次，仍失败跳过',sourceRows:source.total,sampled:selected.samples.length,...(!savedSelection?{scannedRows:source.scannedRows??source.rows.length,poolRows:source.rows.length,scopeCandidates:selected.scope_candidates,backgroundCandidates:selected.background_candidates,sampling:selected.sampling||null}:{})});
-      const makeBatch=samples=>samples.map((s,i)=>{
-        const options=evidenceOptions(s.model_body).map((o,j)=>({...o,id:run.jointAnnotations?'D'+(j+1):o.id}));
-        const semantic_options=[...options.filter(o=>s.body.includes(o.quote)).map(o=>({...o,field:'job_description'})),...s.semantic_options.map(o=>({...o,id:'S'+o.id}))];
-        return {...s,id:String(i+1),sourceId:s.id,options,semantic_options,typed_required:run.typedAnnotationsVersion==='matching-typed-spans-v1'};
+      const makeBatch=(samples,legacyJoint=false)=>samples.map((s,i)=>{
+        const options=evidenceOptions(s.model_body).map((o,j)=>({...o,id:legacyJoint?'D'+(j+1):o.id}));
+        return {...s,id:String(i+1),sourceId:s.id,options};
       });
       const consume=async(record,requestNo,batch)=>{
-        let validated,semantic,error;
+        let validated,error;
         try{
           if(record.errorStatus)throw Error('Qwen接口临时异常 HTTP '+record.errorStatus);
           if(record.finishReason!=='stop')throw Error('Qwen响应未正常结束，不采用截断结果');
           let parsed;try{parsed=JSON.parse(record.content);}catch{throw Error('模型响应不是合法JSON');}
           validated=validateLabels(parsed,batch);
-          if(run.jointAnnotations)semantic=normalizeSchemaSemantics(validateJointSemantics(parsed,batch,validated),frozenSchema.schema).filter(r=>sourceKeys.has(r.key));
         }catch(e){error=String(e.message).slice(0,300);}
         if(error){
           progress.errors.push({request:requestNo,sampleIds:batch.map(s=>s.sourceId),reason:error,at:stamp()});
@@ -325,7 +319,7 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
           }
           run.message=batch.length===1&&progress.attempts[batch[0].sourceId]>=2?'该条重试仍失败，已跳过并继续':record.errorStatus?'接口临时异常，将在有限重试':'响应校验失败，将在有限重试；不采用无效标签';
         }else{
-          labeled.push(...validated);if(semantic)semanticRows.push(...semantic);
+          labeled.push(...validated);
           progress.consecutiveSkipped=0;run.message='按固定样本继续标注；已保存成功结果';
         }
         progress.handledRequests=requestNo;
@@ -366,12 +360,12 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
       const files=await fs.readdir(path.join(runDir,'responses')).catch(e=>e.code==='ENOENT'?[]:Promise.reject(e));
       for(const file of files.filter(f=>/^\d+\.json$/.test(f)).sort((a,b)=>Number(a.slice(0,-5))-Number(b.slice(0,-5)))){
         const n=Number(file.slice(0,-5));if(n<=progress.handledRequests)continue;
-        const record=await read(path.join(runDir,'responses',file),null),size=run.jointAnnotations?1:5;
+        const record=await read(path.join(runDir,'responses',file),null),legacyJoint=n<=(run.legacyJointRequestsThrough||0),size=legacyJoint?1:5;
         const originals=record.sampleIds?record.sampleIds.map(id=>sampleMap.get(id)):selected.samples.slice((n-1)*size,n*size);
         if(!originals.length||originals.some(s=>!s))throw Error('保存响应与抽样不匹配，未继续付费');
         const done=new Set([...labeled.map(s=>s.id),...progress.skipped.map(s=>s.id)]);
         if(originals.some(s=>done.has(s.id)))throw Error('保存响应与断点重叠，未继续付费');
-        await applyRecord(record,n,makeBatch(originals));
+        await applyRecord(record,n,makeBatch(originals,legacyJoint));
       }
       await checkpoint();
       // Reconcile previously paid responses before gating any NEW request.
@@ -379,16 +373,16 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
       const annotationReadiness=assessAnnotationCandidates(selected.samples,{schema:frozenSchema.schema,recall:selected.semanticRecall,experiment});
       await update(run,{annotationReadiness,semanticRecall:selected.semanticRecall||null,semanticUsage:selected.semanticRecall?.usage||null});
       if((labeled.length+progress.skipped.length<selected.samples.length||!savedSelection)&&!annotationReadiness.ready){
-        await update(run,{status:annotationReadiness.status==='needs_samples'?'needs_samples':'needs_validation',eligible:false,semanticStatus:run.jointAnnotations?'not-published':null,message:annotationReadiness.message,finishedAt:stamp()});
+        await update(run,{status:annotationReadiness.status==='needs_samples'?'needs_samples':'needs_validation',eligible:false,semanticStatus:run.semanticStatus||null,message:annotationReadiness.message,finishedAt:stamp()});
         return;
       }
       await update(run,{requestConcurrency,effectiveConcurrency:Math.min(requestConcurrency,run.effectiveConcurrency||requestConcurrency)});
       const tokenWindow=[];
       const prepareRequest=originals=>{
         const batch=makeBatch(originals),retry=batch.some(s=>(progress.attempts[s.sourceId]||0)>0);
-        const messages=[{role:'system',content:annotationPrompt},{role:'user',content:JSON.stringify({target_role:run.role,jobs:batch.map(s=>run.jointAnnotations?{id:s.id,title:s.title,semantic_source_text:s.body,classification_evidence_options:s.options,semantic_evidence_options:s.semantic_options}:{id:s.id,title:s.title,body:s.model_body,evidence_options:s.options})})}];
+        const messages=[{role:'system',content:annotationPrompt},{role:'user',content:JSON.stringify({target_role:run.role,jobs:batch.map(s=>({id:s.id,title:s.title,body:s.model_body,evidence_options:s.options}))})}];
         if(retry)messages.push({role:'user',content:'上次响应未通过结构校验。严格使用label字段（字段名不能写成include|exclude|review），值只能是include、exclude或review；id必须与本次输入一致。返回完整合法JSON和所有必需数组。'});
-        const inputUpper=Buffer.byteLength(JSON.stringify(messages),'utf8')+1024,maxTokens=run.jointAnnotations?8000:1600;
+        const inputUpper=Buffer.byteLength(JSON.stringify(messages),'utf8')+1024,maxTokens=1600;
         return {batch,retry,messages,maxTokens,tokens:inputUpper+maxTokens,reserved:(inputUpper*run.inputPrice+maxTokens*run.outputPrice)/1e6};
       };
       const sendRequest=async item=>{
@@ -421,7 +415,7 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
         const done=new Set([...labeled.map(s=>s.id),...progress.skipped.map(s=>s.id)]),remaining=selected.samples.filter(s=>!done.has(s.id));
         if(!remaining.length)break;
         if(progress.consecutiveSkipped>=5)throw Error('连续5条重试失败，已暂停以避免持续费用；成功标签与跳过记录保留');
-        const wave=[],batchSize=run.jointAnnotations||progress.forceSingles?1:5;let reservedTotal=0;
+        const wave=[],batchSize=progress.forceSingles?1:5;let reservedTotal=0;
         for(let offset=0;offset<remaining.length&&wave.length<run.effectiveConcurrency;offset+=batchSize){
           const item=prepareRequest(remaining.slice(offset,offset+batchSize));
           item.requestNo=run.requestsStarted+wave.length+1;reservedTotal+=item.reserved;wave.push(item);
@@ -456,7 +450,7 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
       signal.throwIfAborted();
       if(!run.trainingReadiness.ready){
         const need=run.trainingReadiness.deficits;
-        await update(run,{status:'needs_samples',eligible:false,semanticStatus:run.jointAnnotations?'not-published':null,message:`标签已保留，暂不训练：正例${run.positive}条、负例${run.negative}条；至少还缺正例${need.positive}条、负例${need.negative}条、有效标签${need.total}条。请核对规范中的检索词或补充相关岗位后再标注；不会自动追加费用。`,finishedAt:stamp()});
+        await update(run,{status:'needs_samples',eligible:false,semanticStatus:run.semanticStatus||null,message:`标签已保留，暂不训练：正例${run.positive}条、负例${run.negative}条；至少还缺正例${need.positive}条、负例${need.negative}条、有效标签${need.total}条。请核对规范中的检索词或补充相关岗位后再标注；不会自动追加费用。`,finishedAt:stamp()});
         return;
       }
       await update(run,{status:'training',message:experiment?'隔离实验训练逻辑回归，不发布生产':'正在训练岗位专用TF-IDF＋逻辑回归并进行隔离评测'});
@@ -466,20 +460,11 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
       await update(run,{status:'completed',eligible:evaluation.eligible,message:evaluation.eligible?'模型训练已完成，评测指标已保留':'模型未通过代理评测门槛；保留既有合格模型，无模型时暂停分析，不回退规则',finishedAt:stamp()});
       if(evaluation.eligible&&!experiment)await activate(run.id,run.inputFile);
       if(experiment)await update(run,{message:'隔离实验已完成；未启用模型或发布词云',semanticStatus:'experimental'});
-      if(run.jointAnnotations&&!experiment){
-        if(evaluation.eligible||await chooseModel(run.inputFile,run.role)||roleClassifier(run.role)){
-          try{
-            signal.throwIfAborted();
-            const spec=await publishJoint({run,rows:semanticRows,sourceRows:source.total,scannedRows:source.scannedRows??source.rows.length});
-            await update(run,{semanticStatus:'completed',semanticClassifierId:spec.classifierId,message:evaluation.eligible?'联合标注完成：监督分类器与语义标签已就绪，可生成全量分析':'本轮分类器未通过验收；语义标签已关联现有合格分类器'});
-          }catch(e){await update(run,{semanticStatus:'failed',message:'分类器已就绪，但语义结果发布失败：'+String(e.message).slice(0,300)});}
-        }else await update(run,{semanticStatus:'not-published',message:'类别与技术等语义标签已保存；候选未达标，可生成全量试分析，未发布为合格模型'});
-      }
     }catch(error){
       if(settlePendingFees&&Object.keys(run.pendingRequests||{}).length)await settlePendingFees();
       if(run.inFlight){run.unknownUsageRequests=(run.unknownUsageRequests||0)+1;run.unknownUsageCost=(run.unknownUsageCost||0)+(run.pendingReserve||0);run.costEstimate=(run.promptTokens*run.inputPrice+run.completionTokens*run.outputPrice)/1e6+run.unknownUsageCost;run.pendingReserve=0;}
       const shortage=run.status==='training'?await read(path.join(directory,run.id,'training-readiness.json'),null):null;
-      await update(run,{status:signal.aborted?'cancelled':shortage?.ready===false?'needs_samples':'failed',inFlight:false,...(shortage?.ready===false?{trainingReadiness:shortage,eligible:false,semanticStatus:run.jointAnnotations?'not-published':null}:{}),message:signal.aborted?'已停止，已产生的用量与标签保留':shortage?.ready===false?shortage.message:String(error.message).split(key||'__no_key__').join('[密钥隐藏]').slice(0,1900),finishedAt:stamp()});
+      await update(run,{status:signal.aborted?'cancelled':shortage?.ready===false?'needs_samples':'failed',inFlight:false,...(shortage?.ready===false?{trainingReadiness:shortage,eligible:false,semanticStatus:run.semanticStatus||null}:{}),message:signal.aborted?'已停止，已产生的用量与标签保留':shortage?.ready===false?shortage.message:String(error.message).split(key||'__no_key__').join('[密钥隐藏]').slice(0,1900),finishedAt:stamp()});
     }finally{key='';active=null;const lock=await read(lockFile,null);if(lock?.id===run.id)await fs.unlink(lockFile).catch(()=>{});}
   }
   return {
@@ -562,13 +547,14 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
       if(typeof jointAnnotations!=='boolean')throw Error('联合标注参数必须为布尔值');
       if(!['dataset','all'].includes(trainingScope))throw Error('无效训练范围');
       trainingKeywords(keywords);
-      if(jointAnnotations&&!publishJoint)throw Error('当前服务尚未配置联合标注发布');
+      // Accept the legacy client flag, but never start semantic labeling.
+      jointAnnotations=false;
       await beforeStart();
       if(active)throw Error('已有标注或训练任务运行中');
       if(!String(inputFile).startsWith('kb://')||inputFile==='kb://all'&&trainingScope!=='all'||!role||/^(自动识别|auto)$/i.test(role))throw Error('请先指定目标岗位，不对全库混合岗位盲目训练');
       if(!Number.isInteger(sampleCount)||sampleCount<120||sampleCount>2000||![inputPrice,outputPrice].every(v=>Number.isFinite(v)&&v>0&&v<=100))throw Error('样本数120–2000；请填写有效Token估算单价');
       const frozenSchema=await schemas.resolve(inputFile,role);
-      const run={id:randomUUID(),inputFile,role,model:QWEN_MODEL,semanticFields:jointAnnotations?semanticLabelFields:[],jointAnnotations,typedAnnotationsVersion:jointAnnotations?'matching-typed-spans-v1':null,semanticStatus:jointAnnotations?'pending':null,status:'preparing',message:'正在固定抽样范围',requestedSamples:sampleCount,budget,inputPrice,outputPrice,sampled:0,labeled:0,positive:0,negative:0,review:0,promptTokens:0,completionTokens:0,totalTokens:0,cachedTokens:0,costEstimate:0,unknownUsageRequests:0,requestsStarted:0,requestsCompleted:0,inFlight:false,pendingRequests:{},requestConcurrency,effectiveConcurrency:requestConcurrency,createdAt:stamp()};
+      const run={id:randomUUID(),inputFile,role,model:QWEN_MODEL,semanticFields:[],jointAnnotations,typedAnnotationsVersion:null,semanticStatus:null,status:'preparing',message:'正在固定抽样范围',requestedSamples:sampleCount,budget,inputPrice,outputPrice,sampled:0,labeled:0,positive:0,negative:0,review:0,promptTokens:0,completionTokens:0,totalTokens:0,cachedTokens:0,costEstimate:0,unknownUsageRequests:0,requestsStarted:0,requestsCompleted:0,inFlight:false,pendingRequests:{},requestConcurrency,effectiveConcurrency:requestConcurrency,createdAt:stamp()};
       run.experiment=experiment;run.trainingScope=trainingScope;run.trainingKeywords=keywords;run.annotationSchema={id:frozenSchema.id,version:frozenSchema.version,sha256:frozenSchema.sha256};
       const controller=new AbortController();active={id:run.id,controller,child:null};
       try{

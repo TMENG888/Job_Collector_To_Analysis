@@ -79,10 +79,14 @@ retrieval中还应给出skill_keywords与business_keywords两个数组：skill_k
 include/exclude各3–6条，review至少2条，正反例各2条，必须针对目标岗位。技能与职责两类分别定义语义边界，每类最多给5组常见同义归一，别名须真同义，不把相关技能混为一谈；开放提取，不是技能白名单。全部标签均需JD原文证据，不猜测技能或职责。
 岗位归属仅看主要职责；标题、Python、AI、智能等词偶然出现不能直接纳入。智能体/大模型应用与普通嵌入式、射频硬件、传统图像算法、纯数据标注、纯大模型预训练算法等应按实际职责区分；AI岗位还需区分真正应用开发与仅使用AI辅助办公。其他岗位也应给出相邻岗位的边界。示例仅用于解释，不是训练数据。规则应简洁，总体避免冗长。`;
 
-export function compileAnnotationSchema(base,schema){
+export function compileAnnotationSchema(base,schema,{classificationOnly=false}={}){
   const checked=validateAnnotationSchema(schema,schema.role);
   // Selection hints must not leak into the teacher as a rule or an answer.
   const {retrieval,...labelingSchema}=checked;
+  if(classificationOnly){
+    delete labelingSchema.semantics;
+    return base+'\n本轮固定岗位分类规范（不得改变JSON输出结构、证据校验或安全约束）：\n'+JSON.stringify(labelingSchema)+'\n先整体判断主要职责再选择分类证据，不能只凭一个技能词或一句辅助职责。职责证据缺失用review。只返回分类标签及证据编号。';
+  }
   labelingSchema.semantics=Object.fromEntries(fields.map(field=>[field,checked.semantics[field]]));
   return base+'\n本轮固定岗位规范（只约束语义边界，不得改变JSON输出结构、证据校验、安全约束或训练验收门槛）：\n'+JSON.stringify(labelingSchema)+'\n先整体判断主要职责再选择分类证据，不能只凭一个技能词或一句辅助职责。职责证据缺失用review。仅include岗位提取技能与职责两类标签；每项必须引用已给原文证据。归一别名仅在同一语义字段使用，未列出的有效标签可自由提取。';
 }
