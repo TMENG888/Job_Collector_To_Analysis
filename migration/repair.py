@@ -1,5 +1,5 @@
 """Apply a verified, additive migration repair. No application databases are replaced."""
-import argparse,concurrent.futures,datetime,getpass,hashlib,json,os,shutil,socket,sqlite3,subprocess,urllib.parse,urllib.request,zipfile
+import argparse,concurrent.futures,datetime,getpass,hashlib,http.client,json,os,shutil,socket,sqlite3,subprocess,urllib.error,urllib.parse,urllib.request,zipfile
 from pathlib import Path
 import restore
 
@@ -22,16 +22,26 @@ def download_large(asset,auth,target,digest):
     def fetch(start):
         end=min(start+chunk,size)-1;file=parts/('%08d.part'%(start//chunk))
         if file.exists() and file.stat().st_size==end-start+1:return file
-        for attempt in range(3):
+        def read_range(first,last,depth=0):
             try:
                 nonce=datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d%H%M%S%f')
-                url=asset['url']+'?repair='+nonce+'-'+str(start)+'-'+str(attempt)
+                url=asset['url']+'?repair='+nonce+'-'+str(first)+'-'+str(last)
                 if not url.startswith('https://api.github.com/'):raise RuntimeError('Unexpected API asset URL')
-                request=urllib.request.Request(url,headers={'Authorization':auth,'Accept':'application/octet-stream','User-Agent':'Job-Collector-Migration','Range':f'bytes={start}-{end}'})
-                with urllib.request.build_opener(restore.SafeRedirect()).open(request,timeout=45) as response:
-                    if response.status!=206 or not response.headers.get('Content-Range','').startswith(f'bytes {start}-{end}/'):raise RuntimeError('Range response differs')
-                    raw=response.read(end-start+2)
-                if len(raw)!=end-start+1:raise RuntimeError('Range length differs')
+                request=urllib.request.Request(url,headers={'Authorization':auth,'Accept':'application/octet-stream','User-Agent':'Job-Collector-Migration','Range':f'bytes={first}-{last}'})
+                with urllib.request.build_opener(restore.SafeRedirect()).open(request,timeout=15) as response:
+                    if response.status!=206 or not response.headers.get('Content-Range','').startswith(f'bytes {first}-{last}/'):raise ValueError('Range response differs')
+                    raw=response.read(last-first+2)
+                if len(raw)!=last-first+1:raise OSError('Range length differs')
+                return raw
+            except urllib.error.HTTPError:
+                raise
+            except (OSError,http.client.IncompleteRead):
+                if depth>=2:raise
+                step=max(1,(last-first+1)//4)
+                return b''.join(read_range(pos,min(pos+step-1,last),depth+1) for pos in range(first,last+1,step))
+        for attempt in range(3):
+            try:
+                raw=read_range(start,end)
                 temporary=file.with_suffix('.download');temporary.write_bytes(raw);os.replace(temporary,file);return file
             except Exception:
                 if attempt==2:raise RuntimeError('Asset range download failed; rerun to reuse completed chunks') from None

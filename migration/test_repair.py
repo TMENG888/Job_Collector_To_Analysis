@@ -85,5 +85,23 @@ class RepairTests(unittest.TestCase):
         with self.temporary() as directory:
             root=Path(directory);first=root/'project'/repair.RULE_FILES[0];first.parent.mkdir(parents=True);first.write_bytes(b'line1\nline2\r\n')
             self.assertEqual(repair.plan_rule_line_endings(root,{'ruleFormats':{repair.RULE_FILES[0]:{'newline':'mixed'}}}),[])
+    def test_slow_ranges_split_without_weakening_whole_asset_authentication(self):
+        payload=b'Q'*262144;calls=[]
+        def open_request(request,timeout):
+            start,end=map(int,request.get_header('Range').removeprefix('bytes=').split('-'));calls.append((start,end))
+            if end-start+1>65536:raise TimeoutError('fixture slow range')
+            response=io.BytesIO(payload[start:end+1]);response.status=206;response.headers={'Content-Range':f'bytes {start}-{end}/{len(payload)}'};return response
+        with self.temporary() as directory:
+            target=Path(directory)/'runtime.zip';opener=unittest.mock.MagicMock();opener.open.side_effect=open_request
+            with patch.object(repair.urllib.request,'build_opener',return_value=opener):repair.download_large({'size':len(payload),'url':'https://api.github.com/repos/test/assets/1'},'test-auth',target,hashlib.sha256(payload).hexdigest())
+            self.assertEqual(target.read_bytes(),payload);self.assertEqual(len(calls),5)
+    def test_unsupported_ranges_are_not_recursively_retried(self):
+        def open_request(request,timeout):
+            response=io.BytesIO(b'wrong');response.status=200;response.headers={};return response
+        with self.temporary() as directory:
+            target=Path(directory)/'runtime.zip';opener=unittest.mock.MagicMock();opener.open.side_effect=open_request
+            with patch.object(repair.urllib.request,'build_opener',return_value=opener):
+                with self.assertRaisesRegex(RuntimeError,'range download failed'):repair.download_large({'size':5,'url':'https://api.github.com/repos/test/assets/1'},'test-auth',target,'0'*64)
+            self.assertEqual(opener.open.call_count,3);self.assertFalse(target.exists())
 
 if __name__=='__main__':unittest.main()
