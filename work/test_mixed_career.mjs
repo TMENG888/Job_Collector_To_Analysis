@@ -26,12 +26,12 @@ test('personal background alone does not divert a market salary question',()=>{
  const p={version:2,role:options[1].name,followup:false,queries:[{id:'q1',role:options[1].name,role_id:options[1].role_id,metric:'salary',group:'none',filters:{city:['深圳'],employment_type:['应届']},question:text}],background:[]};
  assert.equal(validateRecognizedIntent({type:'consultation',relation:'new',plan:p},{message:text,roleOptions:options}).plan.queries[0].metric,'salary');
 });
-test('an invalid personal plan is repaired once and all requests are charged',async()=>{
+test('repair cannot introduce targets absent from the rejected personal plan; all requests are charged',async()=>{
  let count=0;const result=await recognizeAssistantIntent({message,catalog,env:{JOB_ASSISTANT_PROVIDER:'deepseek',JOB_ASSISTANT_MODEL:'fixture',JOB_ASSISTANT_API_KEY:'fixture'},fetcher:async(_url,args)=>{
    count++;const payload=JSON.parse(args.body);if(count===2)assert.match(payload.messages[1].content,/invalid_career_plan/);
    return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(count===1?{type:'career_plan',targets:[]}:input())}}],usage:{prompt_tokens:10,completion_tokens:5}});
  }});
- assert.equal(count,2);assert(result.career_plan);assert.equal(assistantUsage({requests:[...result.diagnostic.additional_requests,result.diagnostic]}).input,20);
+ assert.equal(count,2);assert.equal(result.route,'clarify');assert.equal(result.diagnostic.error_code,'intent_invalid_plan');assert.equal(assistantUsage({requests:[...result.diagnostic.additional_requests,result.diagnostic]}).input,20);
 });
 const job={key:'j',job_name:'Python实习生',description:'在校生。协助开发，熟悉Python。',salary_raw:'150/天',salaryUsable:true};
 const selection=()=>({key:'j',student:{status:'supported',quote:'在校生'},ownership:{status:'supported',quote:'协助开发'},matches:[{skill:'Python',profile_quote:'Python',jd_quote:'熟悉Python'}],gaps:[{text:'日薪是否接受需确认',jd_quote:'150/天'}],reason:'有技能依据'});

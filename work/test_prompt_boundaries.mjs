@@ -23,12 +23,12 @@ test('catalog schema failures repair once without substituting a broader role',a
  const query={id:'q1',role:'自动巡检电站设备的机器人开发',question:message,metric:'count',group:'none',filters:{}};
  let calls=0;
  const r=await recognizeAssistantIntent({message,catalog:{roles:[{role:'软件开发',status:'ready'}]},env:{JOB_ASSISTANT_PROVIDER:'deepseek',JOB_ASSISTANT_MODEL:'fixture',JOB_ASSISTANT_API_KEY:'fixture'},fetcher:async(_url,args)=>{
-  calls++;const p=JSON.parse(args.body);if(calls===2)assert.equal(JSON.parse(p.messages[1].content).plan_validation_feedback.error,'query_role_selection_required');
-  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({type:'consultation',relation:'new',plan:{version:2,role:query.role,followup:false,queries:[calls===1?query:{...query,role_id:null}],background:[]}})}}],usage:{prompt_tokens:2,completion_tokens:1}});
+  calls++;const p=JSON.parse(args.body);if(calls===2)assert.equal(JSON.parse(p.messages[1].content).plan_validation_feedback.error,'invalid_query_plan');
+  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({type:'consultation',relation:'new',plan:{version:2,role:query.role,followup:false,queries:[query],background:calls===1?[{question:'解释范围'}]:['解释范围']}})}}],usage:{prompt_tokens:2,completion_tokens:1}});
  }});
- assert.equal(calls,2);assert.equal(r.plan.queries[0].role,query.role);assert.equal(r.plan.queries[0].role_id,null);assert.equal(r.diagnostic.additional_requests.length,1);
+ assert.equal(calls,2);assert.equal(r.plan.queries[0].role,query.role);assert.equal(r.plan.queries[0].role_id,undefined);assert.equal(r.diagnostic.additional_requests.length,1);
  let failures=0;
- const failed=await recognizeAssistantIntent({message,catalog:{roles:[]},env:{JOB_ASSISTANT_PROVIDER:'deepseek',JOB_ASSISTANT_MODEL:'fixture',JOB_ASSISTANT_API_KEY:'fixture'},fetcher:async()=>{failures++;return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({type:'consultation',relation:'new',plan:{version:2,role:query.role,followup:false,queries:[query],background:[]}})}}],usage:{prompt_tokens:1,completion_tokens:1}});}});
+ const failed=await recognizeAssistantIntent({message,catalog:{roles:[]},env:{JOB_ASSISTANT_PROVIDER:'deepseek',JOB_ASSISTANT_MODEL:'fixture',JOB_ASSISTANT_API_KEY:'fixture'},fetcher:async()=>{failures++;return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({type:'consultation',relation:'new',plan:{version:2,role:query.role,followup:false,queries:[query],background:[{question:'解释范围'}]}})}}],usage:{prompt_tokens:1,completion_tokens:1}});}});
  assert.equal(failures,2);assert.equal(failed.route,'clarify');
 });
 test('no production import of tests or removed phrase routing shortcuts',async()=>{

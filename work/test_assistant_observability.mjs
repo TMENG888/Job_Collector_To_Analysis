@@ -23,7 +23,7 @@ test('LangSmith: cross-process graph, invalid intent, redaction, disable, and bu
     const order=[];const handler=observedHandler(async()=>{
       observeRequest({conversationId:'test-session',message:'广州工资 a@example.com 13800138000'});
       const result=await runInsightGraph(plan,{
-        validate_plan:p=>{order.push('validate_plan');return p;},check_readiness:()=>({status:'ready'}),
+        validate_plan:p=>{order.push('validate_plan');return p;},select_roles:p=>p,check_readiness:()=>({status:'ready'}),
         query_metrics:()=>[{id:'q1',median:23.5}],compose_answer:s=>({answer:'23.5K',evidence:s.evidence}),validate_evidence:r=>r
       });observeResponse(result);return true;
     });

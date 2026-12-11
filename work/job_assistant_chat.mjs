@@ -284,7 +284,7 @@ export function createChatAgent({getModel=async()=>({}),getRoleCatalog=null,quer
         if(!repository||!body.conversationId)throw Error('编辑提问需要已保存的会话；未发起模型请求');
         record=reviseConversation(record,body,now);
       }
-      if(record){const resume=original?.resume||'';original={...record.state,id:record.id,updated:now(),resume,busy:original?.busy||false};sessions.set(record.id,original);}
+      if(record){const resume=original?.resume||'';original={filters:{},history:[],recent:[],compared:[],...record.state,id:record.id,updated:now(),resume,busy:original?.busy||false};sessions.set(record.id,original);}
       if(body.conversationId&&!original)throw new Error('对话已过期或服务已重启，请点击新对话重新开始');
       if(original?.busy)throw new Error('上一轮仍在执行，请等待完成');
       collectionMode=!!collectionControl&&pastedResume===null&&body.resume==null&&(semanticRouting?semantic.route==='collection':routeCollectionRequest(message,original||{},now()));
@@ -311,10 +311,11 @@ export function createChatAgent({getModel=async()=>({}),getRoleCatalog=null,quer
         if(signal?.aborted)throw new Error('本轮已取消');
         if(semantic?.route==='clarify'){
           const answer=semantic.question;
-          state.collectionClarification={subject:semantic.subject||'',action_id:state.collectionDraftFocus||null,request:redactPersonalInfo(userMessage),question:answer,updated_at:now()};
+          const failed=!!semantic.diagnostic?.error_code;
+          if(!failed)state.collectionClarification={subject:semantic.subject||'',action_id:state.collectionDraftFocus||null,request:redactPersonalInfo(userMessage),question:answer,updated_at:now()};
           state.updated=now();state.history=[...state.history,{role:'user',text:userMessage.slice(0,1500)},{role:'assistant',text:answer}].slice(-12);
-          state.task={intent:'intent_clarification',status:'waiting_for_user',plan:['识别本轮目的'],pending_questions:[answer],completed_tools:[]};
-          const turn={conversationId:state.id,assistant_flow_version:8,answer,execution:'intent-clarification',task:state.task,trace:[],filters:{...state.filters},has_resume:!!state.resume,result:{status:'clarification',mode:'intent',message:answer,sources:[]}};
+          state.task={intent:failed?'intent_failure':'intent_clarification',status:failed?'partial':'waiting_for_user',plan:['识别本轮目的'],pending_questions:failed?[]:[answer],completed_tools:[]};
+          const turn={conversationId:state.id,assistant_flow_version:8,answer,execution:'intent-clarification',task:state.task,trace:[],filters:{...state.filters},has_resume:!!state.resume,result:{status:failed?'failed':'clarification',mode:'intent',message:answer,sources:[]}};
           await saveTurn({state,record,body,message:userMessage,pastedResume,resume,turn,signal,emit});
           if(sessions.get(state.id)===original)sessions.set(state.id,{...state,busy:false});
           return turn;

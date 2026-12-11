@@ -52,7 +52,7 @@ test('semantic collection contract retains human text and constrains proposal op
 test('failed intent API stops before tool selection without retry or secret exposure',async()=>{
   let calls=0;
   const invalid=await recognizeAssistantIntent({message:'数据安全岗位爬虫',env,fetcher:async()=>{calls++;return Response.json({choices:[{message:{content:'bad JSON'}}]});}});
-  assert.equal(invalid.route,'clarify');assert.equal(calls,1);assert.equal(invalid.diagnostic.error_code,'invalid_intent_response');
+  assert.equal(invalid.route,'clarify');assert.equal(calls,1);assert.equal(invalid.diagnostic.error_code,'intent_response_incomplete');
   const denied=await recognizeAssistantIntent({message:'数据安全岗位爬虫',env,fetcher:async()=>new Response('secret provider error',{status:401})});
   assert.equal(denied.route,'clarify');assert.equal(denied.diagnostic.error_code,'intent_http_401');assert.ok(!JSON.stringify(denied).includes('secret provider error'));
   const keepAlive=setTimeout(()=>{},1000);
