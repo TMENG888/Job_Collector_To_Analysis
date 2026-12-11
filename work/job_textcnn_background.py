@@ -3,6 +3,7 @@ import json,sqlite3,time,zlib,hashlib,os,sys,argparse,signal,shutil
 from pathlib import Path
 from job_textcnn_worker import Extractor,identity,VERSION
 from concurrent.futures import ProcessPoolExecutor
+from background_process_owner import worker_owner_alive,worker_lock_record
 _pool_model=None
 def initialize_model(directory,threads,batch_size):
  global _pool_model
@@ -81,21 +82,19 @@ def acquire(directory):
  lock=directory/'worker.lock'
  for _ in range(2):
   try:
-   with lock.open('x',encoding='utf-8') as f:json.dump({'pid':os.getpid(),'created_at':now()},f)
+   with lock.open('x',encoding='utf-8') as f:json.dump(worker_lock_record(),f)
    return lock
   except FileExistsError:
    owner=json.loads(lock.read_text('utf-8'))
-   # Windows os.kill(pid,0) can terminate processes: use a non-mutating kernel query.
-   if os.name=='nt':
-    import ctypes
-    k=ctypes.WinDLL('kernel32',use_last_error=True);k.OpenProcess.restype=ctypes.c_void_p;k.CloseHandle.argtypes=[ctypes.c_void_p]
-    handle=k.OpenProcess(0x1000,False,int(owner['pid']))
-    if handle:k.CloseHandle(handle);return None
-    if ctypes.get_last_error()!=87:return None
-   else:
-    try:os.kill(owner['pid'],0);return None
-    except ProcessLookupError:pass
-   if json.loads(lock.read_text('utf-8'))==owner:lock.unlink()
+   if worker_owner_alive(owner):return None
+   # Coordinate reclamation with other launchers, then re-read the full owner.
+   reaper=directory/'worker.lock.reap'
+   try:reaper_fd=reaper.open('x',encoding='utf-8')
+   except FileExistsError:return None
+   try:
+    if json.loads(lock.read_text('utf-8'))==owner:lock.unlink()
+   except FileNotFoundError:pass
+   finally:reaper_fd.close();reaper.unlink()
  return None
 
 def main():

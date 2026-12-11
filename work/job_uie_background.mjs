@@ -11,6 +11,7 @@ import {knowledgeDatabasePath} from './knowledge_storage.mjs';
 import {writeJsonAtomic} from './collector_storage.mjs';
 import {textcnnEngine,textcnnIdentity,readTextcnnProfiles} from './job_textcnn.mjs';
 import {semanticIndexStatus} from './job_semantic_background.mjs';
+import {workerOwnerAlive,workerLockRecord} from './background_process_owner.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -41,7 +42,7 @@ export async function backgroundJobProfile(dataDir,key){
 export async function ensureBackgroundUie(dataDir){
  const config=await readBackgroundConfig(dataDir);if(!config||config.enabled===false)return {started:false};
  await fs.mkdir(config.directory,{recursive:true});
- try{const lock=JSON.parse(await fs.readFile(path.join(config.directory,'worker.lock'),'utf8'));process.kill(lock.pid,0);return {started:false,pid:lock.pid};}catch(e){if(!['ENOENT','ESRCH'].includes(e.code)&&!(e instanceof SyntaxError))throw e;}
+ try{const lock=JSON.parse(await fs.readFile(path.join(config.directory,'worker.lock'),'utf8'));if(workerOwnerAlive(lock))return {started:false,pid:lock.pid};}catch(e){if(e.code!=='ENOENT'&&!(e instanceof SyntaxError))throw e;}
  const log=await fs.open(path.join(config.directory,'worker.log'),'a');
  try{const child=spawn(process.execPath,[path.join(root,'work/job_uie_background.mjs'),'--data-dir',dataDir],{detached:true,windowsHide:true,stdio:['ignore',log.fd,log.fd]});child.unref();return {started:true,pid:child.pid};}finally{await log.close();}
 }
@@ -71,11 +72,11 @@ export function createStreamingUie(config){
 async function acquireLock(directory){
  const file=path.join(directory,'worker.lock');
  for(let attempt=0;attempt<2;attempt++){
-  try{const h=await fs.open(file,'wx');await h.writeFile(JSON.stringify({pid:process.pid,created_at:new Date().toISOString()}));await h.close();return file;}
+  try{const h=await fs.open(file,'wx');await h.writeFile(JSON.stringify(workerLockRecord()));await h.close();return file;}
   catch(e){if(e.code!=='EEXIST')throw e;let owner;
    try{owner=JSON.parse(await fs.readFile(file,'utf8'));}catch{return null;}
-   try{process.kill(owner.pid,0);return null;}catch(e){if(e.code!=='ESRCH')return null;}
-   // Delete only a dead worker's lock, never a database or a live worker's lock.
+   if(workerOwnerAlive(owner))return null;
+   // Reclaim only an exited/replaced worker's lock, never its PID's new owner.
    let reaper;try{reaper=await fs.open(file+'.reap','wx');}catch(e){if(e.code==='EEXIST')return null;throw e;}
    try{const current=JSON.parse(await fs.readFile(file,'utf8'));if(current.pid===owner.pid&&current.created_at===owner.created_at)await fs.unlink(file);}
    catch(e){if(e.code!=='ENOENT')throw e;}finally{await reaper.close();await fs.unlink(file+'.reap');}

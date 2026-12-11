@@ -6,6 +6,7 @@ import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {semanticIndexConfig,semanticRuntime,openSemanticStore,scanSemanticJobs,processSemanticBatch,bindEmbeddingIdentity} from './job_semantic_index.mjs';
 import {writeJsonAtomic} from './collector_storage.mjs';
+import {workerOwnerAlive,workerLockRecord} from './background_process_owner.mjs';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 export function acquireSemanticWorkerLock(store,directory){
  const file=path.join(directory,'worker.lock');let fd=null,acquired=false;
@@ -15,11 +16,11 @@ export function acquireSemanticWorkerLock(store,directory){
  try{
   try{
    const owner=JSON.parse(fsSync.readFileSync(file,'utf8'));
-   try{process.kill(owner.pid,0);return null;}catch(e){if(e.code!=='ESRCH')throw e;}
+   if(workerOwnerAlive(owner))return null;
    fsSync.unlinkSync(file);
   }catch(e){if(e instanceof SyntaxError)return null;if(e.code!=='ENOENT')throw e;}
   fd=fsSync.openSync(file,'wx');
-  fsSync.writeFileSync(fd,JSON.stringify({pid:process.pid,createdAt:new Date().toISOString()}));
+  fsSync.writeFileSync(fd,JSON.stringify(workerLockRecord()));
   acquired=true;return fd;
  }finally{store.db.exec('COMMIT');if(fd!==null&&!acquired){fsSync.closeSync(fd);fsSync.unlinkSync(file);}}
 }
@@ -30,7 +31,7 @@ export async function semanticIndexStatus(dataDir){
 export async function ensureSemanticBackground(dataDir){
  const c=await semanticIndexConfig(dataDir);if(!c)return {started:false};await fs.mkdir(c.directory,{recursive:true});
  try{const status=JSON.parse(await fs.readFile(path.join(c.directory,'status.json'),'utf8'));if(status.status==='blocked'){try{await fs.access(path.join(c.directory,'resume.request'));}catch{return {started:false,blocked:true,error:status.error};}}}catch(e){if(e.code!=='ENOENT')throw e;}
- try{const owner=JSON.parse(await fs.readFile(path.join(c.directory,'worker.lock'),'utf8'));process.kill(owner.pid,0);return {started:false,pid:owner.pid};}catch(e){if(!['ENOENT','ESRCH'].includes(e.code))throw e;}
+ try{const owner=JSON.parse(await fs.readFile(path.join(c.directory,'worker.lock'),'utf8'));if(workerOwnerAlive(owner))return {started:false,pid:owner.pid};}catch(e){if(e.code!=='ENOENT')throw e;}
  const log=await fs.open(path.join(c.directory,'worker.log'),'a');try{const child=spawn(process.execPath,[import.meta.filename,'--data-dir',dataDir],{detached:true,windowsHide:true,stdio:['ignore',log.fd,log.fd]});child.unref();return {started:true,pid:child.pid};}finally{await log.close();}
 }
 export function startSemanticIndexWatchdog(dataDir){const tick=()=>ensureSemanticBackground(dataDir).catch(e=>console.error('[岗位增量向量]',e.message));void tick();const timer=setInterval(tick,60000);timer.unref();return ()=>clearInterval(timer);}
