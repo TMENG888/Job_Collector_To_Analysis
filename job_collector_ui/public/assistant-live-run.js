@@ -1,9 +1,12 @@
+// Task cards stay in the answer at every lifecycle stage; only their own
+// parameters/log disclosures may collapse. Never fold them into execution traces.
+const taskCards='.assistant-collection-task,.assistant-collection-action,[data-preparation-card],[data-workspace-operation="training"],[data-workspace-operation="resume_training"],[data-workspace-operation="cancel_training"]';
 export function collapseAssistantEvidence(supplement,turn){
   const record=document.createElement('details');record.className='assistant-run-summary';
   const summary=document.createElement('summary');summary.textContent=`执行记录与数据依据${turn.trace?.length?' · '+turn.trace.length+' 步工具':''}`;record.append(summary);
   const visible=[];
   for(const child of [...supplement.children]){
-    if(child.matches('.assistant-warning,[data-action-state="pending"],[data-action-state="executing"]'))visible.push(child);
+    if(child.matches(taskCards)||child.matches('.assistant-warning,[data-action-state="pending"],[data-action-state="executing"]'))visible.push(child);
     else record.append(child);
   }
   supplement.replaceChildren(...visible,...(record.children.length>1?[record]:[]));return record;
@@ -15,17 +18,25 @@ export function foldAssistantProcess(item,turn){
   if(!process){process=document.createElement('details');process.className='assistant-live-run';process.dataset.state='completed';const summary=document.createElement('summary');summary.textContent=Number.isFinite(turn.duration_ms)?`用时 ${formatDuration(turn.duration_ms)} · 查看处理过程`:'查看处理过程';process.append(summary);item.querySelector('.assistant-message-text').before(process);}
   const pending='[data-action-state="pending"],[data-action-state="editing"],[data-action-state="executing"],[data-preparation-card][data-status="pending"],[data-preparation-card][data-status="paused"],[data-workspace-operation="training"],[data-workspace-decisions]:not([hidden]),.assistant-warning';
   const moveSettled=()=>{
+    // Extract the outermost card, preserving its nested progress and controls.
+    // This also repairs historic cards nested inside a closed evidence disclosure.
+    for(const card of item.querySelectorAll(taskCards)){
+      if(card.closest('.assistant-message,.assistant-subanswer')!==item)continue;
+      const owner=card.parentElement.closest(taskCards);
+      if(owner&&item.contains(owner))continue;
+      if(card.parentElement!==item)item.append(card);
+    }
     for(const node of [...process.children])if(node.matches(pending)||node.querySelector(pending))item.append(node);
     for(const node of [...item.children]){
       if(node===process||!node.matches('.assistant-message-evidence,[data-operation-usage],.cw-turn-results,.cw-result-link,[data-preparation-card]'))continue;
-      if(node.matches(pending)||node.querySelector(pending))continue;
+      if(node.matches(taskCards)||node.matches(pending)||node.querySelector(pending))continue;
       process.append(node);
     }
     const empty=![...process.children].some(node=>node.tagName!=='SUMMARY'&&!node.hidden&&(node.textContent.trim()||node.querySelector('button,progress,img,svg')));
     if(process.hidden!==empty)process.hidden=empty;
   };
   moveSettled();
-  if(!processObservers.has(item)){const observer=new MutationObserver(moveSettled);observer.observe(item,{subtree:true,attributes:true,attributeFilter:['hidden','data-status','data-action-state','data-workspace-operation']});processObservers.set(item,observer);}
+  if(!processObservers.has(item)){const observer=new MutationObserver(moveSettled);observer.observe(item,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden','data-status','data-action-state','data-workspace-operation']});processObservers.set(item,observer);}
   process.open=false;
 }
 

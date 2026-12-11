@@ -7,14 +7,14 @@ import {renderInsightBlocks} from './assistant-insight-blocks.js?v=20261125-mark
 import {addMessageActions} from './assistant-message-actions.js?v=20261029-inline-edit';
 import {createMessageEditor} from './assistant-message-editor.js?v=20261104-multi-query';
 import {requestAssistantStream} from './assistant-event-stream.js';
-import {createLiveAssistantRun,collapseAssistantEvidence,foldAssistantProcess} from './assistant-live-run.js?v=20261130-training-lifecycle';
+import {createLiveAssistantRun,collapseAssistantEvidence,foldAssistantProcess} from './assistant-live-run.js?v=20261211-visible-task-cards';
 import {trainingOnlyTurn} from './workspace-training-card.js?v=20261130-training-lifecycle';
 import {assistantTaskStatus,assistantExecutionLabel} from './assistant-task-status.js';
 import {collectionActions,applyCollectionTurnUpdate} from './collection-turn-update.js';
 import {renderAnswerQuality} from './assistant-answer-quality.js';
 import {salarySampleSummary} from './salary-sample-summary.js';
 import {renderJobSource} from './assistant-job-source.js?v=20261204-source-panel';
-import {installCareerWorkspace} from './career-workspace.js?v=20261204-training-card-owner';
+import {installCareerWorkspace} from './career-workspace.js?v=20261211-visible-task-cards';
 import {preparationCardHtml,updatePreparationCard,installPreparationCards} from './consultation-preparation.js?v=20261210-classifier-scope';
 const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const k=v=>Number.isFinite(v)?`${v.toFixed(2)}K/月`:'样本不足／未提供';
@@ -330,7 +330,7 @@ function renderTurn(item,turn,replay=false){
   if(turn.blocks?.some(block=>['chart','metrics','salary_chart'].includes(block.type))){
     // Chart answers already expose values through labels and keyboard tooltips.
     // Keep actionable warnings, without a second data/evidence disclosure.
-    for(const child of [...supplement.children])if(child.matches('.assistant-warning,[data-action-state="pending"],[data-action-state="executing"]'))item.append(child);
+    for(const child of [...supplement.children])if(child.matches('.assistant-warning,.assistant-collection-task,.assistant-collection-action,[data-action-state="pending"],[data-action-state="executing"]'))item.append(child);
   }else if(!trainingOnlyTurn(turn)&&(result?.mode!=='workspace'||turn.trace?.length)){collapseAssistantEvidence(supplement,turn);item.append(supplement);}
   const prompt=messagePrompts.get(item);
   if(!trainingOnlyTurn(turn))addMessageActions(item,{role:'assistant',text:turn.answer,notify:notice,...(prompt?{onRetry:()=>refillPrompt(prompt.message,prompt.hasAttachment)}:{})});
@@ -377,7 +377,7 @@ async function submit(edit=null){
   }
   scrollToLatest(true);
   if(!edit){form.elements.message.value='';pendingAttachments=[];syncAttachments();renderAttachment();rememberDraft();}resizeComposer();document.querySelector('#assistantNotice').textContent=modelConfigured?'Agent正在规划工具；写操作需要确认':'正在使用本地规则与系统工具';
-  try{const turn=await requestChat(body,event=>{live.event(event);if(event.type==='preparation_card'){let section=pending.querySelector('[data-live-preparation]');if(!section){section=document.createElement('div');section.dataset.livePreparation='';pending.querySelector('.assistant-live-run').append(section);}if(!section.querySelector(`[data-preparation-card="${CSS.escape(event.action.id)}"]`)){section.insertAdjacentHTML('beforeend',preparationCardHtml(event.action));for(const b of section.querySelectorAll('button'))b.disabled=true;}}},streamController.signal);const previous=conversationId;conversationId=turn.conversationId;conversationRevision=turn.session?.updated||0;saveActive();drafts.delete(previous);
+  try{const turn=await requestChat(body,event=>{live.event(event);if(event.type==='preparation_card'){let section=pending.querySelector('[data-live-preparation]');if(!section){section=document.createElement('div');section.dataset.livePreparation='';pending.append(section);}if(!section.querySelector(`[data-preparation-card="${CSS.escape(event.action.id)}"]`)){section.insertAdjacentHTML('beforeend',preparationCardHtml(event.action));for(const b of section.querySelectorAll('button'))b.disabled=true;}}},streamController.signal);const previous=conversationId;conversationId=turn.conversationId;conversationRevision=turn.session?.updated||0;saveActive();drafts.delete(previous);
     if(turn.turnId)user.dataset.turnId=turn.turnId;
     if(edit){
       for(const row of edit.following)row.item.remove();edit.following=[];
