@@ -1,4 +1,4 @@
-import hashlib,json,socket,tempfile,unittest,zipfile
+import hashlib,io,json,socket,tempfile,unittest,zipfile
 from pathlib import Path
 from unittest.mock import patch
 import sys
@@ -48,5 +48,24 @@ class RepairTests(unittest.TestCase):
         with self.temporary() as directory:
             with self.assertRaises(ValueError):repair.safe(Path(directory),'../escape')
             with self.assertRaises(ValueError):repair.safe(Path(directory),'C:/escape')
+    def test_large_asset_ranges_resume_and_verify_whole_file(self):
+        payload=b'A'*1024**2+b'B'*1024**2+b'final';calls=[]
+        def open_request(request,timeout):
+            start,end=map(int,request.get_header('Range').removeprefix('bytes=').split('-'));calls.append(start)
+            response=io.BytesIO(payload[start:end+1]);response.status=206;response.headers={'Content-Range':f'bytes {start}-{end}/{len(payload)}'};return response
+        with self.temporary() as directory:
+            target=Path(directory)/'runtime.zip';parts=target.with_name(target.name+'.parts');parts.mkdir();(parts/'00000000.part').write_bytes(payload[:1024**2])
+            opener=unittest.mock.MagicMock();opener.open.side_effect=open_request
+            with patch.object(repair.urllib.request,'build_opener',return_value=opener):repair.download_large({'size':len(payload),'url':'https://api.github.com/repos/test/assets/1'},'test-auth',target,hashlib.sha256(payload).hexdigest())
+            self.assertEqual(target.read_bytes(),payload);self.assertEqual(set(calls),{1024**2,2*1024**2});self.assertFalse(parts.exists())
+    def test_large_asset_corruption_is_never_committed(self):
+        payload=b'wrong'
+        def open_request(request,timeout):
+            response=io.BytesIO(payload);response.status=206;response.headers={'Content-Range':'bytes 0-4/5'};return response
+        with self.temporary() as directory:
+            target=Path(directory)/'runtime.zip';opener=unittest.mock.MagicMock();opener.open.side_effect=open_request
+            with patch.object(repair.urllib.request,'build_opener',return_value=opener):
+                with self.assertRaisesRegex(RuntimeError,'checksum failed'):repair.download_large({'size':5,'url':'https://api.github.com/repos/test/assets/1'},'test-auth',target,'0'*64)
+            self.assertFalse(target.exists());self.assertFalse(target.with_suffix('.zip.download').exists())
 
 if __name__=='__main__':unittest.main()

@@ -1,5 +1,5 @@
 """Apply a verified, additive migration repair. No application databases are replaced."""
-import argparse,datetime,getpass,hashlib,json,os,shutil,socket,sqlite3,subprocess,tempfile,urllib.parse,zipfile
+import argparse,concurrent.futures,datetime,getpass,hashlib,json,os,shutil,socket,sqlite3,subprocess,urllib.parse,urllib.request,zipfile
 from pathlib import Path
 import restore
 
@@ -15,6 +15,37 @@ def sha(path):
         for block in iter(lambda:f.read(1024**2),b''):h.update(block)
     return h.hexdigest()
 def safe(root,name):return restore.safe_path(Path(root),name)
+def download_large(asset,auth,target,digest):
+    """Bounded range requests avoid stalled large private-asset transfers."""
+    chunk=1024**2;size=asset['size'];parts=target.with_name(target.name+'.parts');parts.mkdir(exist_ok=True)
+    starts=list(range(0,size,chunk))
+    def fetch(start):
+        end=min(start+chunk,size)-1;file=parts/('%08d.part'%(start//chunk))
+        if file.exists() and file.stat().st_size==end-start+1:return file
+        for attempt in range(3):
+            try:
+                nonce=datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d%H%M%S%f')
+                url=asset['url']+'?repair='+nonce+'-'+str(start)+'-'+str(attempt)
+                if not url.startswith('https://api.github.com/'):raise RuntimeError('Unexpected API asset URL')
+                request=urllib.request.Request(url,headers={'Authorization':auth,'Accept':'application/octet-stream','User-Agent':'Job-Collector-Migration','Range':f'bytes={start}-{end}'})
+                with urllib.request.build_opener(restore.SafeRedirect()).open(request,timeout=45) as response:
+                    if response.status!=206 or not response.headers.get('Content-Range','').startswith(f'bytes {start}-{end}/'):raise RuntimeError('Range response differs')
+                    raw=response.read(end-start+2)
+                if len(raw)!=end-start+1:raise RuntimeError('Range length differs')
+                temporary=file.with_suffix('.download');temporary.write_bytes(raw);os.replace(temporary,file);return file
+            except Exception:
+                if attempt==2:raise RuntimeError('Asset range download failed; rerun to reuse completed chunks') from None
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:files=list(pool.map(fetch,starts))
+    temporary=target.with_suffix(target.suffix+'.download')
+    with temporary.open('wb') as out:
+        for file in files:
+            with file.open('rb') as stream:shutil.copyfileobj(stream,out,chunk)
+    if sha(temporary)!=digest:
+        for file in files:file.unlink()
+        temporary.unlink();raise RuntimeError('Asset checksum failed; cached chunks cleared for retry')
+    os.replace(temporary,target)
+    for file in files:file.unlink()
+    if not any(parts.iterdir()):parts.rmdir()
 def download(package,tag):
     auth=restore.authorization()
     with restore.open_url('https://api.github.com/repos/'+restore.REPO+'/releases/tags/'+urllib.parse.quote(tag,safe=''),auth) as response:release=json.load(response)
@@ -29,11 +60,13 @@ def download(package,tag):
         digest=expected or asset.get('digest','').removeprefix('sha256:')
         if len(digest)!=64:raise RuntimeError('GitHub checksum unavailable: '+name)
         if not target.exists() or sha(target)!=digest:
-            partial=target.with_suffix(target.suffix+'.download')
-            fresh_url=asset['url']+'?repair='+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d%H%M%S')
-            with restore.open_url(fresh_url,auth,'application/octet-stream') as response,partial.open('wb') as out:shutil.copyfileobj(response,out,1024**2)
-            if sha(partial)!=digest:raise RuntimeError('Download checksum failed: '+name)
-            os.replace(partial,target)
+            if asset['size']>8*1024**2:download_large(asset,auth,target,digest)
+            else:
+                partial=target.with_suffix(target.suffix+'.download')
+                fresh_url=asset['url']+'?repair='+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d%H%M%S')
+                with restore.open_url(fresh_url,auth,'application/octet-stream') as response,partial.open('wb') as out:shutil.copyfileobj(response,out,1024**2)
+                if sha(partial)!=digest:raise RuntimeError('Download checksum failed: '+name)
+                os.replace(partial,target)
         if target.stat().st_size!=asset['size']:raise RuntimeError('Download size failed: '+name)
     package.mkdir(parents=True,exist_ok=True);fetch('repair-manifest.json')
     manifest=read(package/'repair-manifest.json')
