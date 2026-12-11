@@ -10,7 +10,7 @@ export async function runSelfTest({app,createDesktop,runtime}) {
   let workspaceDown=false,desktop,exitCode=1;
   const server=http.createServer((req,res)=>{
     if(workspaceDown){res.destroy();return;}
-    const route=req.url.includes('view=assistant')?'assistant':req.url.startsWith('/tasks')?'tasks':req.url.startsWith('/matching')?'matching':req.url.startsWith('/quality')?'quality':'insights';
+    const route=req.url.includes('view=assistant')?'assistant':req.url.startsWith('/tasks')?'tasks':req.url.startsWith('/matching')?'matching':req.url.startsWith('/sources')?'quality':'insights';
     res.writeHead(200,{'content-type':'text/html; charset=utf-8'});
     res.end('<!doctype html><meta charset="utf-8"><style>body{margin:0}.shell{display:grid;grid-template-columns:76px minmax(0,1fr)}.sidebar{display:block;width:76px}main{min-width:0}</style><body data-view="'+route+'"><div class="shell"><aside class="sidebar">Web导航</aside><main><h1>隔离本地工作台</h1></main></div>');
   });

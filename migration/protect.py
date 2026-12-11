@@ -46,6 +46,9 @@ class Filter:
         return data
     def contains(self,data):
         return any(value in data for value in self.values) or bool(self.pattern.search(data))
+    def contains_known(self,data):
+        """Exact credential matches, for byte-verified official runtime files only."""
+        return any(value in data for value in self.values)
     def file(self,name,data):
         if str(Path(name).resolve()).lower() in self.files:
             obj=json.loads(data.decode('utf-8-sig'));obj['encrypted_key']='';obj['enabled']=False

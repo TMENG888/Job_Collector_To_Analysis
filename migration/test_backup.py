@@ -1,4 +1,4 @@
-import json,tempfile,unittest,urllib.error
+import json,gzip,zlib,tempfile,unittest,urllib.error
 from pathlib import Path
 from unittest.mock import patch,MagicMock
 import sys
@@ -58,5 +58,22 @@ class Guards(unittest.TestCase):
             with patch.object(backup,'BASE',base),patch.object(backup,'OUT',base),patch.object(backup,'inventory',return_value=(rows,[])),patch.object(backup,'credential') as credential,patch.object(sys,'argv',['backup.py']):
                 with self.assertRaisesRegex(RuntimeError,'still locked'):backup.main()
                 credential.assert_not_called()
+
+    def test_compressed_binary_probe_preserves_payload_and_scans_decoded_content(self):
+        payload=b'fixture-'+b'sk-'+b'x'*40
+        encoded=zlib.compress(payload)
+        header=b'ZF'+hex(len(payload)).encode().ljust(len(hex(2**64)))
+        with tempfile.TemporaryDirectory(dir='E:/Codex/temp') as directory:
+            for name,raw in [('gzip',gzip.compress(payload)),('zlib',encoded),('legacy',header+encoded),('legacy-padding',header+b' '+encoded)]:
+                with self.subTest(name=name):
+                    path=Path(directory)/(name+'.gz');path.write_bytes(raw)
+                    with backup.open_binary_probe(path) as stream:decoded=stream.read()
+                    self.assertEqual(decoded,payload)
+                    self.assertTrue(backup.Filter([]).contains(decoded))
+                    self.assertEqual(path.read_bytes(),raw)
+            path=Path(directory)/'invalid.gz';path.write_bytes(b'not compressed')
+            with self.assertRaises((ValueError,zlib.error)):backup.open_binary_probe(path)
+            path=Path(directory)/'plain.bin';path.write_bytes(payload)
+            with backup.open_binary_probe(path) as stream:self.assertEqual(stream.read(),payload)
 
 if __name__=='__main__':unittest.main()

@@ -1,5 +1,5 @@
 """Quiescent project migration to PRIVATE GitHub Release, bounded local spool."""
-import argparse,base64,gzip,hashlib,io,json,os,sqlite3,subprocess,tarfile,time,urllib.request,urllib.error
+import argparse,base64,gzip,zlib,hashlib,io,json,os,sqlite3,subprocess,tarfile,time,urllib.request,urllib.error
 from pathlib import Path
 from protect import Filter
 
@@ -32,6 +32,38 @@ ROOTS={
  'dependencies/node':'D:/nvm/v22.19.0'
 }
 TEXT={'.json','.jsonl','.ndjson','.md','.txt','.mjs','.cjs','.js','.py','.ps1','.sh','.yaml','.yml','.html','.css','.log','.csv','.tsv','.xml','.ini','.cfg','.conf','.bat','.cmd','.toml','.env'}
+
+def verified_electron(entry):
+    prefix='dependencies/electron/'
+    if not entry['path'].startswith(prefix):return False
+    integrity=json.loads(Path(__file__).with_name('electron-integrity.json').read_text('utf-8'))
+    expected=integrity['files'].get(entry['path'][len(prefix):])
+    h=hashlib.sha256()
+    with Path(entry['source']).open('rb') as stream:
+        for chunk in iter(lambda:stream.read(1024**2),b''):h.update(chunk)
+    if not expected or h.hexdigest()!=expected:
+        raise RuntimeError('Electron differs from verified official distribution; refresh runtime integrity before backup: '+entry['path'])
+    return True
+
+def open_binary_probe(filename):
+    """Read gzip or legacy joblib zlib fixtures; never unpickle content."""
+    path=Path(filename)
+    if path.suffix.lower()!='.gz':return path.open('rb')
+    with path.open('rb') as source:magic=source.read(2)
+    if magic==b'\x1f\x8b':return gzip.open(filename,'rb')
+    if path.stat().st_size>16*1024**2:
+        raise ValueError('Unsupported non-gzip probe: '+path.name)
+    raw=path.read_bytes();expected=None
+    if magic==b'ZF':
+        header=2+len(hex(2**64));expected=int(raw[2:header],16)
+        raw=raw[header:]
+        if raw[:1]==b' ':raw=raw[1:]
+    decoder=zlib.decompressobj()
+    decoded=decoder.decompress(raw,64*1024**2)
+    if not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
+        raise ValueError('Invalid or oversized legacy compressed fixture: '+path.name)
+    if expected is not None and len(decoded)!=expected:raise ValueError('Legacy fixture length mismatch')
+    return io.BytesIO(decoded)
 
 def fingerprint(files):
     rows=sorted((e['path'],e['bytes'],e['mtime_ns']) for e in files)
@@ -215,6 +247,7 @@ def export_files(files,state,filter):
             if p.name.endswith(('.lock','.lock-journal')) or p.name.lower() in ['lock','lockfile','singletonlock','singletoncookie','singletonsocket','devtoolsactiveport','stop.request','resume.request']:
                 state['exclusions'].append({'path':e['path'],'reason':'process coordination; recreated on destination'});continue
             data=None;handle=None
+            official=verified_electron(e)
             if p.suffix.lower() in TEXT or p.name in ['Local State','Preferences','Secure Preferences']:
                 original=state.get('configOverrides',{}).get(e['path'])
                 payload=original.encode('utf-8') if original is not None else p.read_bytes()
@@ -225,15 +258,14 @@ def export_files(files,state,filter):
                 sensitive=False;tail=b''
                 # Hadoop compressed JSON exports must also be checked inside
                 # their compression envelope; keep clean originals unchanged.
-                opener=gzip.open if p.suffix.lower()=='.gz' else open
-                with opener(p,'rb') as probe:
+                with open_binary_probe(p) as probe:
                     while True:
                         b=probe.read(1024**2)
                         if not b:break
-                        if filter.contains(tail+b):sensitive=True;break
+                        if (filter.contains_known(tail+b) if official else filter.contains(tail+b)):sensitive=True;break
                         tail=b[-4096:]
                 if sensitive:
-                    state['exclusions'].append({'path':e['path'],'reason':'binary file contains API credential residue'});continue
+                    state['exclusions'].append({'path':e['path'],'reason':'binary file matched API credential detector; requires review'});continue
                 size=p.stat().st_size;handle=p.open('rb')
             try:
                 info=tarfile.TarInfo(e['path']);info.size=size;info.mtime=0;info.mode=0o644

@@ -34,3 +34,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File E:/JobCollectorMigration/Sta
 - Python 虚拟环境需要匹配版本的基础 Python，恢复脚本会重建启动器并复用已归档依赖。Docker 镜像按 Compose 中固定版本重新拉取，不包含整个 Docker Desktop 虚拟磁盘。
 
 这是单机迁移快照，并不表示新机器上的浏览器、驱动、登录态和模型网络连接已经验收。首次启动应检查岗位库行数、一个 JD 的三字段、一个只读咨询和一个小范围采集，再启用批量任务。
+
+## 异机恢复修复（2026-12-11）
+
+已恢复该快照的机器，使用 [修复包说明](REPAIR.md) 迁移 DPAPI 保护的历史会话、补齐官方 Electron，并诊断缓存路径与规则版本。会话迁移口令独立保存在开发机，不上传 GitHub；目标机保留新增及冲突会话。快照 `complete=true` 仅表示文件及数据库上传完整，不能替代跨机器解密、桌面启动与业务功能验收。
+
+后续备份对 Electron 先逐文件匹配 `electron-integrity.json` 中的官方发行文件 SHA256，已验证文件只做已知凭据精确扫描，避免将二进制符号中的 `sk-` 误判为真实 Key。文件偏离官方清单会停止备份，不能仅靠文件名豁免。压缩二进制扫描同时支持 gzip、zlib 及旧 joblib `ZF` 封装。
