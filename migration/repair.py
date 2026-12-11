@@ -17,7 +17,7 @@ def sha(path):
 def safe(root,name):return restore.safe_path(Path(root),name)
 def download_large(asset,auth,target,digest):
     """Bounded range requests avoid stalled large private-asset transfers."""
-    chunk=1024**2;size=asset['size'];parts=target.with_name(target.name+'.parts');parts.mkdir(exist_ok=True)
+    chunk=256*1024;size=asset['size'];parts=target.with_name(target.name+'.parts');parts.mkdir(exist_ok=True)
     starts=list(range(0,size,chunk))
     def fetch(start):
         end=min(start+chunk,size)-1;file=parts/('%08d.part'%(start//chunk))

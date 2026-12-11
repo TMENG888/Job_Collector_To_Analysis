@@ -49,15 +49,15 @@ class RepairTests(unittest.TestCase):
             with self.assertRaises(ValueError):repair.safe(Path(directory),'../escape')
             with self.assertRaises(ValueError):repair.safe(Path(directory),'C:/escape')
     def test_large_asset_ranges_resume_and_verify_whole_file(self):
-        payload=b'A'*1024**2+b'B'*1024**2+b'final';calls=[]
+        payload=b'A'*262144+b'B'*262144+b'final';calls=[]
         def open_request(request,timeout):
             start,end=map(int,request.get_header('Range').removeprefix('bytes=').split('-'));calls.append(start)
             response=io.BytesIO(payload[start:end+1]);response.status=206;response.headers={'Content-Range':f'bytes {start}-{end}/{len(payload)}'};return response
         with self.temporary() as directory:
-            target=Path(directory)/'runtime.zip';parts=target.with_name(target.name+'.parts');parts.mkdir();(parts/'00000000.part').write_bytes(payload[:1024**2])
+            target=Path(directory)/'runtime.zip';parts=target.with_name(target.name+'.parts');parts.mkdir();(parts/'00000000.part').write_bytes(payload[:262144])
             opener=unittest.mock.MagicMock();opener.open.side_effect=open_request
             with patch.object(repair.urllib.request,'build_opener',return_value=opener):repair.download_large({'size':len(payload),'url':'https://api.github.com/repos/test/assets/1'},'test-auth',target,hashlib.sha256(payload).hexdigest())
-            self.assertEqual(target.read_bytes(),payload);self.assertEqual(set(calls),{1024**2,2*1024**2});self.assertFalse(parts.exists())
+            self.assertEqual(target.read_bytes(),payload);self.assertEqual(set(calls),{262144,524288});self.assertFalse(parts.exists())
     def test_large_asset_corruption_is_never_committed(self):
         payload=b'wrong'
         def open_request(request,timeout):

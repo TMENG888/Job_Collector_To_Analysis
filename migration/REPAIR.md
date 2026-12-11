@@ -12,7 +12,7 @@
 py -3.11 migration/repair.py --destination "G:/JobCollectorMigration" --download
 ```
 
-输入开发机提供的迁移口令。输入不回显。第一次仅检查，确认输出无错误后执行导入：
+下载若超时，可用原命令重试，已完成的分块会复用；附件通过完整 SHA256 校验后才会使用。输入开发机提供的迁移口令，输入不回显。第一次仅检查，确认输出无错误后执行导入：
 
 ```powershell
 py -3.11 migration/repair.py --destination "G:/JobCollectorMigration" --download --apply
