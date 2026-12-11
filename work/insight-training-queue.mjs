@@ -10,6 +10,7 @@ const read=async file=>{try{return JSON.parse(await fs.readFile(file,'utf8'));}c
 const clean=e=>String(e?.message||e).replace(/sk-[\w.-]+/g,'[密钥隐藏]').slice(0,500);
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const schemaRetryable=job=>!job.runId&&(job.failurePhase==='drafting'||/^DeepSeek返回非JSON/.test(job.message||''));
+const preparationRetryable=job=>!job.runId&&['needs_validation','needs_samples'].includes(job.status);
 const sumUsage=(a={},b={})=>({input:Number(a.input||0)+Number(b.input||0),output:Number(a.output||0)+Number(b.output||0),estimate:Number(a.estimate||0)+Number(b.estimate||0),unknown:Number(a.unknown||0)+Number(b.unknown||0)});
 
 // Collection creates durable work only. A separate confirmed start owns all
@@ -100,9 +101,10 @@ export function createInsightTrainingQueue({directory,service,pollMs=1000,now=()
           Object.assign(job,{status:'completed',eligible:true,progress:null,cancelRequested:false,message:'训练已完成，评测指标已保留，等待岗位数据准备',updatedAt:now()});
           return job;
         }
-        if(!['failed','interrupted','cancelled'].includes(job.status)||!job.runId&&!schemaRetryable(job)||isRetired(job.role,job.createdAt))throw Error('该训练任务不可继续');
+        const retryPreparation=preparationRetryable(job);
+        if(!retryPreparation&&(!['failed','interrupted','cancelled'].includes(job.status)||!job.runId&&!schemaRetryable(job))||isRetired(job.role,job.createdAt))throw Error('该训练任务不可继续');
         if((await service.status('')).busy)throw Error('已有规范、标注或训练任务运行中');
-        Object.assign(job,{status:job.runId?'labeling':'drafting',cancelRequested:false,message:job.runId?'恢复原轮次及固定样本':'重新生成标注规范，保留原任务与累计费用',updatedAt:now()});active=id;return job;
+        Object.assign(job,{status:job.runId?'labeling':retryPreparation?'retrieving':'drafting',cancelRequested:false,message:job.runId?'恢复原轮次及固定样本':retryPreparation?'重新核验当前索引和样本，复用已确认规范及累计费用':'重新生成标注规范，保留原任务与累计费用',updatedAt:now()});active=id;return job;
       });
       if(job.status==='completed'){try{await onQualified(job.role);}catch(error){await update(id,{dataPreparationError:clean(error)});}return job;}
       void execute(id,!!job.runId);return job;

@@ -5,7 +5,7 @@ import {renderInsightWorkspace} from './insight-dashboard.js?v=20261113-version-
 import {matchingJobCard,filterMatchingJobs,skillDictionaryHtml} from './resume-matching.js?v=20261124-keywords';
 import {coverageRankedJobs} from './resume-coverage.js?v=20261124-keywords';
 import {profileConfirmationHtml} from './profile-confirmation.js?v=20261126-confirm';
-import {trainingArtifactForAction,trainingJobId,trainingOnlyTurn,isTrainingAction,trainingProgressText} from './workspace-training-card.js?v=20261130-training-lifecycle';
+import {trainingArtifactForAction,trainingJobId,trainingOnlyTurn,isTrainingAction,trainingProgressText,trainingPhase,trainingResumeLabel} from './workspace-training-card.js?v=20261211-training-recovery';
 import {foldAssistantProcess} from './assistant-live-run.js?v=20261211-visible-task-cards';
 import {mountJobSourceBrowser} from './job-source-browser.js?v=20261204-source-panel';
 import {mountCollectionReadiness} from './collection-readiness.js?v=20261204-readiness';
@@ -14,7 +14,8 @@ const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>'
 const statusName={pending:'待确认',executing:'结果待核对',submitted:'已提交',expired:'已过期',preparing:'准备中',drafting:'生成规范',retrieving:'选取样本',labeling:'标注中',training:'训练中',matching:'匹配中',profiling:'解析画像',reviewing:'核验中',running:'分析中',queued:'排队中',completed:'已完成',failed:'失败',cancelled:'已取消',cancelling:'正在停止',paused:'已暂停',partial:'部分完成',needs_samples:'样本不足',interrupted:'已中断',rejected:'未通过验收',empty:'尚无报告',unavailable:'暂不可用'};
 Object.assign(statusName,{preparing_data:'准备查询数据',classifying:'岗位分类中',data_failed:'数据准备失败'});
 Object.assign(statusName,{pending_confirmation:'待确认',editing:'待调整',superseded:'已被新草稿替代',saved:'已保存'});
-const done=new Set(['completed','failed','data_failed','cancelled','interrupted','rejected','empty','unavailable','paused','partial','ready','needs_samples']);
+Object.assign(statusName,{needs_validation:'等待数据准备'});
+const done=new Set(['completed','failed','data_failed','cancelled','interrupted','rejected','empty','unavailable','paused','partial','ready','needs_samples','needs_validation']);
 const usage=u=>u?`<p class="cw-usage">输入 ${Number(u.input||0).toLocaleString()} / 输出 ${Number(u.output||0).toLocaleString()} Token${u.estimate!=null?` · 估算 ¥${Number(u.estimate).toFixed(4)}（非账单）`:''}${u.unknown?' · 部分用量待核对':''}</p>`:'';
 export function evidenceGaps(turn){
   const r=turn.result;if(!r||r.mode==='workspace')return [];
@@ -170,7 +171,8 @@ export function installCareerWorkspace({request,getSession,sendPrompt,onReceipt}
   function error(text){body.innerHTML=`<div class="cw-empty" role="alert"><h3>暂时无法读取</h3><p>${escape(text)}</p><button type="button" class="ghost" data-cw-retry>重新读取</button></div>`;}
   function taskHtml(a,{detail=false}={}){
     const run=a.run||a,p=run.progress,trainingProgress=a.kind==='training'?trainingProgressText(a):null,progress=trainingProgress?.percent??(p?.total>0?Math.min(100,Math.round((p.done||0)/p.total*100)):null);
-    const control=a.kind==='training'&&detail&&!run.eligible?done.has(a.status)?['failed','interrupted','cancelled','rejected'].includes(a.status)?`<button type="button" class="ghost" data-cw-task-control="resume_training" data-cw-artifact-id="${escape(a.id)}">从断点继续</button>`:'':`<button type="button" class="ghost" data-cw-task-control="cancel_training" data-cw-artifact-id="${escape(a.id)}">停止训练</button>`:a.kind==='matching'?['failed','interrupted','cancelled'].includes(a.status)?'<button class="ghost" data-workspace-prompt="继续简历匹配">从断点继续</button>':!done.has(a.status)?'<button class="ghost" data-workspace-prompt="停止简历匹配">停止匹配</button>':'':'';
+    const resumeLabel=trainingResumeLabel(a.status);
+    const control=a.kind==='training'&&detail&&!run.eligible?done.has(a.status)?resumeLabel?`<button type="button" class="ghost" data-cw-task-control="resume_training" data-cw-artifact-id="${escape(a.id)}">${resumeLabel}</button>`:'':`<button type="button" class="ghost" data-cw-task-control="cancel_training" data-cw-artifact-id="${escape(a.id)}">停止训练</button>`:a.kind==='matching'?['failed','interrupted','cancelled'].includes(a.status)?'<button class="ghost" data-workspace-prompt="继续简历匹配">从断点继续</button>':!done.has(a.status)?'<button class="ghost" data-workspace-prompt="停止简历匹配">停止匹配</button>':'':'';
     return `<article class="cw-task" data-workspace-task="${escape(a.id)}" data-task-status="${escape(a.status)}"><div class="cw-card-heading">${detail?'':`<strong>${escape(a.title)}</strong>`}<span class="cw-task-state">${escape(statusName[a.status]||a.status)}</span></div><p class="cw-task-message">${escape(a.message||'')}</p><progress class="cw-task-progress" ${progress==null?'hidden':''} value="${progress??0}" max="100" aria-label="任务进度 ${progress??0}%"></progress><small class="cw-task-progress-count" ${progress==null?'hidden':''}>${escape(trainingProgress?.text||`${Number(p?.done||0)} / ${Number(p?.total||0)}`)}</small><p class="cw-task-stale cw-usage" ${a.stale?'':'hidden'}>数据或分类器版本已更新，当前报告需重新分析。</p>${detail&&a.kind==='training'?trainingFacts(a):''}<div class="cw-task-metrics">${detail&&a.kind==='training'&&(run.metrics||['completed','rejected','preparing_data','classifying','data_failed'].includes(a.status))?classifierMetricsHtml(run.metrics):''}</div><div class="cw-task-usage">${usage(run.operationUsage||run.labelUsage||run.usage)}</div><div class="cw-inline-actions" data-task-controls>${detail?'':`<button type="button" class="ghost" data-workspace-artifact="${escape(a.id)}">${a.kind==='training'?'查看详情':'查看结果'}</button>`}${a.kind==='matching'?`<button type="button" class="ghost" data-workspace-profile="${escape(a.id)}">人才画像</button>`:''}${control}</div></article>`;
   }
   // Polling updates owned fields without remounting the panel, tabs or controls.
@@ -190,7 +192,7 @@ export function installCareerWorkspace({request,getSession,sendPrompt,onReceipt}
     const controls=card.querySelector('[data-task-controls]'),newControls=next.querySelector('[data-task-controls]'),comparable=controls.cloneNode(true);comparable.querySelectorAll('button').forEach(b=>b.removeAttribute('disabled'));if(comparable.innerHTML!==newControls.innerHTML)controls.innerHTML=newControls.innerHTML;
   }
   function trainingFacts(a){
-    const r=a.run||{},phase=['failed','interrupted','cancelled'].includes(r.status)?r.failurePhase||(!r.runId?'drafting':'unknown'):r.status;
+    const r=a.run||{},phase=trainingPhase(a);
     const stages=[['drafting','生成标注规范'],['retrieving','抽取训练样本'],['labeling','Qwen 标注'],['training','训练与评测'],['publication','准备岗位数据']];
     const index=['preparing_data','classifying','data_failed','completed'].includes(a.status)&&r.eligible?4:a.status==='rejected'?3:Math.max(-1,stages.findIndex(([key])=>key===phase));
     const time=value=>value&&Number.isFinite(Date.parse(value))?new Date(value).toLocaleString('zh-CN'):'—';
@@ -234,8 +236,8 @@ export function installCareerWorkspace({request,getSession,sendPrompt,onReceipt}
     renderConfirmation();
   }
   function renderStatus(){
-    const list=status?.artifacts||[],active=list.filter(a=>!done.has(a.status));
-    strip.hidden=!list.length;const stripHtml=list.length?`<button type="button" data-workspace-status><span class="cw-status-dot ${active.length?'is-running':''}" aria-hidden="true"></span>${active.length?`${active.length} 个任务执行中`:`${list.length} 项会话结果`}<span>查看</span></button>`:'';if(strip.dataset.rendered!==stripHtml){strip.innerHTML=stripHtml;strip.dataset.rendered=stripHtml;}
+    const list=status?.artifacts||[],active=list.filter(a=>!done.has(a.status)),waiting=list.filter(a=>['needs_validation','needs_samples'].includes(a.status));
+    strip.hidden=!list.length;const stripHtml=list.length?`<button type="button" data-workspace-status><span class="cw-status-dot ${active.length?'is-running':''}" aria-hidden="true"></span>${active.length?`${active.length} 个任务执行中`:waiting.length?`${waiting.length} 项任务待处理`:`${list.length} 项会话结果`}<span>查看</span></button>`:'';if(strip.dataset.rendered!==stripHtml){strip.innerHTML=stripHtml;strip.dataset.rendered=stripHtml;}
     $('#careerResultsCount').textContent=list.length||'';syncActions();
     if(selection?.type==='status'){
       let container=body.querySelector('[data-task-list]');if(!container){container=document.createElement('div');container.dataset.taskList='';body.replaceChildren(container);}

@@ -14,7 +14,7 @@ import {collectionActions,applyCollectionTurnUpdate} from './collection-turn-upd
 import {renderAnswerQuality} from './assistant-answer-quality.js';
 import {salarySampleSummary} from './salary-sample-summary.js';
 import {renderJobSource} from './assistant-job-source.js?v=20261204-source-panel';
-import {installCareerWorkspace} from './career-workspace.js?v=20261211-visible-task-cards';
+import {installCareerWorkspace} from './career-workspace.js?v=20261211-training-recovery';
 import {preparationCardHtml,updatePreparationCard,installPreparationCards} from './consultation-preparation.js?v=20261210-classifier-scope';
 const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const k=v=>Number.isFinite(v)?`${v.toFixed(2)}K/月`:'样本不足／未提供';
