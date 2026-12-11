@@ -11,7 +11,7 @@ import {beginUserTask,rememberTaskEvidence,reusableTaskEvidence} from './assista
 
 const base='E:/Codex/work/2026-12-07-keyword-query-scope';fs.mkdirSync(base,{recursive:true});
 const role='测试开发方向';
-const plan=(filters={},followup=false)=>({version:2,role,followup,background:[],queries:['skills','tasks'].map((metric,i)=>({id:'q'+(i+1),role,question:metric==='skills'?'需要什么技能':'职责是什么',metric,group:'none',filters}))});
+const plan=(filters={},followup=false)=>({version:2,role,followup,background:[],queries:['skills','tasks'].map((metric,i)=>({id:'q'+(i+1),role,question:metric==='skills'?'需要什么技能':'职责是什么',metric,keyword_view:'wordcloud',group:'none',filters}))});
 function fixture(){
  const dataDir=fs.mkdtempSync(path.join(base,'case-')),database=path.join(dataDir,'source.sqlite'),filename=path.join(dataDir,'role-query.sqlite');
  fs.writeFileSync(path.join(dataDir,'processing-storage.json'),JSON.stringify({directory:dataDir}));

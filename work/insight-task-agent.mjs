@@ -1,3 +1,4 @@
+import {applyKeywordView,presentationEvidence} from './insight-keyword-presentation.mjs';
 import {answerFailureBlock} from './answer-number-guard.mjs';
 import {applyConfirmedScope} from './consultation-scope-choice.mjs';
 import {linkConsultationAction,relatedStatusText} from './consultation_task_context.mjs';
@@ -149,12 +150,13 @@ export function createTaskQueryAgent({repository,store,workspace,collection,data
               const reused=same?null:reusableTaskEvidence(record.state,q,publication);
               if(same){e={...structuredClone(same),id:q.id,question:q.question,requested_role:q.requested_role||q.role};statusTrace.push({tool:'reuse_snapshot_query',origin:'consultation',status:'ready',parameters:{role:q.role,metric:q.metric},result:{source_query_id:same.id,generation:publication?.id}});}
               else if(reused){e=reused;statusTrace.push({tool:'reuse_verified_evidence',origin:'consultation',status:'ready',parameters:{role:q.role,metric:q.metric},result:e.reused_from});}
-              else{const result=await traceOperation('query_'+q.metric,{plan:subplan(p,[q]),publication:states.get(q.id).publication},()=>store.query(subplan(p,[q]),states.get(q.id).publication),{runType:'tool'});e=result.find(e=>e.id===q.id);}
+              else{const result=await traceOperation(q.keyword_search?'search_field_keywords':'query_'+q.metric,{plan:subplan(p,[q]),publication:states.get(q.id).publication},()=>store.query(subplan(p,[q]),states.get(q.id).publication),{runType:'tool'});e=result.find(e=>e.id===q.id);}
               if(!e||e.role!==q.role||e.metric!==q.metric||JSON.stringify(e.filters)!==JSON.stringify(q.filters)||JSON.stringify(e.exclude_filters||{})!==JSON.stringify(q.exclude_filters||{}))throw Error('查询结果与子任务岗位或条件不一致，未采用');
               if(q.metric==='salary')e.salary_axis=q.salary_axis||'roles';
+              e=applyKeywordView(e,q);
               queried.set(executionKey,e);
             }
-            if(preparation&&!preparationEvent&&e.metric!=='interviews'&&(!e.statistics.count||['skills','tasks'].includes(e.metric)&&!e.items?.length)){
+            if(preparation&&!preparationEvent&&e.metric!=='interviews'&&(!e.statistics.count||['skills','tasks'].includes(e.metric)&&!(e.statistics.keyword_document_count??e.items?.length))){
               states.set(q.id,{status:!e.statistics.count?'data_missing':'semantic_missing'});continue;
             }
             evidence.push(e);

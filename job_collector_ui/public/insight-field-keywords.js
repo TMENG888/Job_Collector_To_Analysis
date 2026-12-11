@@ -44,7 +44,7 @@ function fragments(row,field){
  if(evidence)return evidence.map(t=>({quote:t.quote||t.text||t.name||''}));
  return (row[field]||[]).map(t=>typeof t==='string'?{quote:row.evidence?.find(e=>e.label===t)?.quote||t}:{quote:t.quote||t.text||t.name||''});
 }
-export function buildFieldKeywordCloud(rows,field,{limit=30}={}){
+export function buildFieldKeywordCloud(rows,field,{limit=30,includeCatalog=false}={}){
  if(!['skills','tasks'].includes(field))throw Error('Unknown keyword field');
  const docs=new Map(),cache=new Map();
  rows.forEach((row,i)=>{const key=row.key||row.job_key|| (row.job_id?`${row.platform||''}:${row.job_id}`:row.row_no??i);if(!docs.has(key))docs.set(key,{row,fragments:[]});docs.get(key).fragments.push(...fragments(row,field));});
@@ -71,6 +71,7 @@ export function buildFieldKeywordCloud(rows,field,{limit=30}={}){
  const all=[...terms.values()].map(t=>({...t,aliases:[...t.aliases].sort(),rate:docs.size?t.count/docs.size:0,tfidf:t.tf_sum*(Math.log((docs.size+1)/(t.count+1))+1),textrank:rank.get(t.name)||.15}));
  const order=key=>new Map([...all].sort((a,b)=>b[key]-a[key]||a.name.localeCompare(b.name)).map((t,i)=>[t.name,i+1]));
  const tf=order('tfidf'),tr=order('textrank');
- const selected=all.map(({tf_sum,...t})=>({...t,keyword_score:1/(60+tf.get(t.name))+1/(60+tr.get(t.name)),keyword_version:FIELD_KEYWORD_VERSION})).sort((a,b)=>b.keyword_score-a.keyword_score||a.name.localeCompare(b.name)).slice(0,limit).sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name,'zh-CN'));
- return {version:FIELD_KEYWORD_VERSION,method:'TF-IDF + TextRank',document_count:docs.size,keyword_document_count:covered,items:selected};
+ const catalog=all.map(({tf_sum,...t})=>({...t,keyword_score:1/(60+tf.get(t.name))+1/(60+tr.get(t.name)),keyword_version:FIELD_KEYWORD_VERSION})).sort((a,b)=>b.keyword_score-a.keyword_score||a.name.localeCompare(b.name));
+ const selected=catalog.slice(0,limit).sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name,'zh-CN'));
+ return {version:FIELD_KEYWORD_VERSION,method:'TF-IDF + TextRank',document_count:docs.size,keyword_document_count:covered,items:selected,...(includeCatalog?{catalog}:{})};
 }

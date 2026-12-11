@@ -1,3 +1,5 @@
+import {isKeywordMetric,keywordView} from './insight-keyword-presentation.mjs';
+import {searchFieldKeywords,KEYWORD_SEARCH_VERSION} from './insight-keyword-search.mjs';
 import {buildFieldKeywordCloud,FIELD_KEYWORD_VERSION} from '../job_collector_ui/public/insight-field-keywords.js';
 import {salaryExperienceSeries,SALARY_SERIES_VERSION} from './insight-salary-series.mjs';
 import fs from 'node:fs';
@@ -82,10 +84,11 @@ export function summarizeQuery(rows,q,publication){
   const semantic=['skills','tasks'].includes(q.metric);
   if(semantic){stats.tagged_count=rows.filter(r=>r.semantic_labeled).length;stats.untagged_count=rows.length-stats.tagged_count;}
   const limit=q.metric==='companies'?10:semantic?30:40;
-  const cloud=semantic?buildFieldKeywordCloud(rows,q.metric,{limit}):null;
-  const ranked=cloud?cloud.items:items.sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name,'zh-CN')).slice(0,limit);
+  const cloud=semantic?buildFieldKeywordCloud(rows,q.metric,{limit,includeCatalog:true}):null;
+  const keywordResult=cloud?searchFieldKeywords(cloud.catalog,q.keyword_search||{limit:60}):null;
+  const ranked=cloud?((q.keyword_search?.terms?.length||q.keyword_search?.categories?.length)?keywordResult.items.slice(0,30):cloud.items):items.sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name,'zh-CN')).slice(0,limit);
   if(cloud){stats.keyword_document_count=cloud.keyword_document_count;stats.keyword_document_total=cloud.document_count;}
-  return {id:q.id,...(q.requested_role?{requested_role:q.requested_role}:{}),question:q.question,metric:q.metric,group:q.group,filters:q.filters,...(q.exclude_filters?{exclude_filters:q.exclude_filters}:{}),role:publication.role,statistics:stats,items:ranked,...(q.metric==='salary'?{salary_axis:q.salary_axis||'roles',salary_experience:salaryExperienceSeries(rows)}:{}),...(q.filter_groups?{filter_groups:q.filter_groups}:{}),provenance:{generation:publication.id,classifier:publication.version,rules:publication.rules_hash,revision:publication.revision,prepared_at:publication.created,...(q.metric==='salary'?{salary_series_version:SALARY_SERIES_VERSION}:{}),...(semantic?{keyword_version:FIELD_KEYWORD_VERSION}:{})},notice:(semantic?'关键词由字段原文提取；同一岗位同一标准词只计一次。频次表示提及，不代表每条都为必需技能；任选、优先等条件以引文为准。':'')+'同平台岗位ID去重；跨平台疑似同岗可能重复。岗位数量不等于招聘人数。日薪按21.75天折算；薪资为招聘区间中点。'};
+  return {id:q.id,...(q.requested_role?{requested_role:q.requested_role}:{}),question:q.question,metric:q.metric,...(isKeywordMetric(q)?{keyword_view:keywordView(q),...(q.keyword_search?{keyword_search:q.keyword_search}:{}),...(q.keyword_chart_requested!==undefined?{keyword_chart_requested:q.keyword_chart_requested}:{}),keyword_result:keywordResult}:{}),group:q.group,filters:q.filters,...(q.exclude_filters?{exclude_filters:q.exclude_filters}:{}),role:publication.role,statistics:stats,items:ranked,...(q.metric==='salary'?{salary_axis:q.salary_axis||'roles',salary_experience:salaryExperienceSeries(rows)}:{}),...(q.filter_groups?{filter_groups:q.filter_groups}:{}),provenance:{generation:publication.id,classifier:publication.version,rules:publication.rules_hash,revision:publication.revision,prepared_at:publication.created,...(q.metric==='salary'?{salary_series_version:SALARY_SERIES_VERSION}:{}),...(semantic?{keyword_version:FIELD_KEYWORD_VERSION,keyword_search_version:KEYWORD_SEARCH_VERSION}:{})},notice:(semantic?'关键词由字段原文提取；同一岗位同一标准词只计一次。频次表示提及，不代表每条都为必需技能；任选、优先等条件以引文为准。':'')+'同平台岗位ID去重；跨平台疑似同岗可能重复。岗位数量不等于招聘人数。日薪按21.75天折算；薪资为招聘区间中点。'};
 }
 export function createInsightQueryStore({dataDir,database,catalog,models,semanticProfiles=async()=>({}),pollMs=60000,readOnly=false}){
   const filename=path.join(processingDirectory(dataDir),'role-query.sqlite');if(!readOnly)fs.mkdirSync(path.dirname(filename),{recursive:true});openQueryDatabase(filename,{readOnly}).close();

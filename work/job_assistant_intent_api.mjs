@@ -6,6 +6,7 @@ import {validateCollectionDraftEdit,collectionEditContract} from './collection_d
 import {readModelReply} from './assistant_model_stream.mjs';
 import {waitForRequest} from './assistant_request_budget.mjs';
 import {queryPlanContract,validateQueryPlan} from './insight-query-plan.mjs';
+import {technologyCategoryContract} from './insight-keyword-categories.mjs';
 import {traceOperation} from './assistant_observability.mjs';
 import {routingContext,contextDiagnostics,contextState} from './assistant_context.mjs';
 import {compactRoutingContext} from './assistant_context_compaction.mjs';
@@ -42,7 +43,7 @@ recent_conversation按domain分区，previous_query_plan是最近咨询，关联
 export const matchingFilterContract=`筛选合同：matching用workspace_filters包含、workspace_exclude_filters排除；consultation与career_plan target用filters和exclude_filters。值为允许的枚举数组。同字段包含取或、排除命中任一即剔除，不同字段取且。排除直接写排除字段，不通过枚举全部剩余值间接表达。
 对已有结果的条件调整使用matching_read，不改画像、不重新解析或重跑。增量更新只输出被修改字段；省略保留旧条件，空数组清除该字段。地域由city与province共同限制，解除整体地域限制需清除这两个维度及其已有排除，其他维度保留。
 employment_type和experience是独立维度，不能将用工身份换算为年限。按用户明确的范围选择经验枚举；未声明经验不等于满足低经验资格，经验不限或未明确也不保证接受在读学生。最终适配需核对JD证据。`;
-export const intentPrompt=baseIntentPrompt+'\n'+scopeChoiceIntentContract+'\n'+typedIntentContract+'\n'+taskLinkContract+'\n'+queryPlanContract+'\n'+matchingFilterContract+'\n'+usageIntentContract+'\n'+profilePlanContract+'\n'+matchingDiagnosisContract+'\n'+careerPlanContract+'\n'+catalogIntentContract+'\n'+profileLibraryContract+'\n'+collectionEditContract+'\n'+materialIntentContract;
+export const intentPrompt=baseIntentPrompt+'\n'+scopeChoiceIntentContract+'\n'+typedIntentContract+'\n'+taskLinkContract+'\n'+queryPlanContract+'\n'+matchingFilterContract+'\n'+usageIntentContract+'\n'+profilePlanContract+'\n'+matchingDiagnosisContract+'\n'+careerPlanContract+'\n'+catalogIntentContract+'\n'+profileLibraryContract+'\n'+collectionEditContract+'\n'+materialIntentContract+'\n'+technologyCategoryContract+'\n输出前核对每项查询是否直接服务于用户本轮的目标。局部能力咨询只查询该层次；不能因为职业涉及某项技术就另加该层次的查询，不能因工具可用而扩展需求。用户的当前限定优先于历史回答的技术分类方式，纠正范围时不沿用旧答案的扩展范围。';
 
 function normalizeContract(value,{message}={}){
   if(!value?.type)return value;
@@ -236,7 +237,7 @@ async function recognizeIntent({message,state,env,fetcher,signal,emit,timeoutMs,
   }catch(error){
     if(signal?.aborted)throw signal.reason;
     const remainingMs=Math.max(0,timeoutMs-(now()-started));
-    if(!repairContext&&!requestSignal.aborted&&remainingMs>0&&(/^(invalid_user_task_|invalid_consultation_task_|invalid_career_|career_|invalid_profile_|query_role_selection_|query_unmatched_role_invalid|invalid_query_plan$|invalid_context_relation$)/.test(error.message))){
+    if(!repairContext&&!requestSignal.aborted&&remainingMs>0&&(/^(invalid_user_task_|invalid_consultation_task_|invalid_career_|career_|invalid_profile_|query_role_selection_|query_unmatched_role_invalid|invalid_query_plan$|invalid_keyword_|invalid_context_relation$)/.test(error.message))){
       const repaired=await recognizeIntent({message,state,env,fetcher,signal,emit,timeoutMs:remainingMs,now,catalog,repairContext:{error:error.message,rejected:diagnostic.model_plan,instruction:'依据错误及能力合同修正完整JSON计划。保持本轮目标及限定，不从错误中推断新业务需求；仅使用上下文提供的有效标识，目录未覆盖的目标保留原范围并使用null。'}});
       repaired.diagnostic.additional_requests=[...(diagnostic.additional_requests||[]),diagnostic,...(repaired.diagnostic.additional_requests||[])];
       repaired.diagnostic.plan_repair={error:error.message};repaired.diagnostic.duration_ms=Math.max(0,now()-started);repaired.diagnostic.timeout_ms=timeoutMs;return repaired;

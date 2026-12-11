@@ -1,3 +1,5 @@
+import {isKeywordMetric,keywordView} from './insight-keyword-presentation.mjs';
+import {KEYWORD_SEARCH_VERSION} from './insight-keyword-search.mjs';
 import {FIELD_KEYWORD_VERSION} from '../job_collector_ui/public/insight-field-keywords.js';
 import {SALARY_SERIES_VERSION,hasFocusedSalaryScope} from './insight-salary-series.mjs';
 import {randomUUID,createHash} from 'node:crypto';
@@ -9,7 +11,7 @@ const stable=v=>JSON.stringify(canonical(v));
 function canonical(v){return Array.isArray(v)?v.map(canonical).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))):v&&typeof v==='object'?Object.fromEntries(Object.entries(v).filter(([,v])=>v!==undefined).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>[k,canonical(v)])):v;}
 const hash=v=>createHash('sha256').update(stable(v)).digest('hex').slice(0,20);
 const terminal=t=>['completed','cancelled'].includes(t.status);
-export const queryIdentity=q=>hash({kind:'query',role:q.requested_role||q.role,metric:q.metric,group:q.group||'none',filters:q.filters||{},exclude_filters:q.exclude_filters||{},filter_groups:q.filter_groups||[]});
+export const queryIdentity=q=>hash({kind:'query',role:q.requested_role||q.role,metric:q.metric,...(isKeywordMetric(q)?{keyword_search:q.keyword_search||null}:{}),group:q.group||'none',filters:q.filters||{},exclude_filters:q.exclude_filters||{},filter_groups:q.filter_groups||[]});
 export const matchingIdentity=t=>hash({kind:'matching',role:t.role,filters:t.filters||{},exclude_filters:t.exclude_filters||{},filter_groups:t.filter_groups||[],preferences:t.preferences||{},count:t.count});
 export function userTaskLedger(state){
  state.userTasks??={version:1,activeTaskId:null,tasks:{}};
@@ -26,7 +28,7 @@ export function userTaskLedger(state){
 }
 export function taskRoutingContext(state){
  const ledger=userTaskLedger(state);
- return {policy:userTaskPolicy,active_task_id:ledger.activeTaskId,tasks:Object.values(ledger.tasks).map(t=>({id:t.id,revision:t.revision,status:t.status,title:t.title,related_task_id:t.relatedTaskId,needs:t.needs.filter(n=>n.status!=='superseded').map(n=>({id:n.id,kind:n.kind,role:n.query?.role||n.target?.role,metric:n.query?.metric,filters:n.query?.filters||n.target?.filters,exclude_filters:n.query?.exclude_filters||n.target?.exclude_filters,preferences:n.target?.preferences,count:n.target?.count,status:n.status,question:n.query?.question||n.question})),can_resume_consultation:!!t.consultation?.pending}))};
+ return {policy:userTaskPolicy,active_task_id:ledger.activeTaskId,tasks:Object.values(ledger.tasks).map(t=>({id:t.id,revision:t.revision,status:t.status,title:t.title,related_task_id:t.relatedTaskId,needs:t.needs.filter(n=>n.status!=='superseded').map(n=>({id:n.id,kind:n.kind,role:n.query?.role||n.target?.role,metric:n.query?.metric,keyword_search:n.query?.keyword_search,filters:n.query?.filters||n.target?.filters,exclude_filters:n.query?.exclude_filters||n.target?.exclude_filters,preferences:n.target?.preferences,count:n.target?.count,status:n.status,question:n.query?.question||n.question})),can_resume_consultation:!!t.consultation?.pending}))};
 }
 export const taskLinkContract=`用户任务归属：consultation、consultation_status、career_plan及个人推荐应另带task_link对象：{"action":"new|append|revise|resume","task_id":null,"base_revision":null,"drop_need_ids":[]}。根据user_tasks目录选择真实任务，不能编造ID。user_tasks是任务身份和需求状态的权威目录，pending_consultation仅是兼容的单任务视图；恢复更早咨询可选目录中can_resume_consultation=true的任务。
 new表示独立新需求，task_id可引用相关历史任务但不修改它；append向未完成任务追加子需求；revise调整未完成任务，drop_need_ids仅列用户明确撤回或被本轮替代的子需求；resume恢复指定未完成任务。非new必须提供task_id和目录中的base_revision，除revise外drop_need_ids为空。
@@ -132,7 +134,7 @@ export function mergeConsultationPending(state,run){
 }
 export function queryOutcome(q,e,status='answered'){
  const enough=e&&e.role===q.role&&queryIdentity(e)===queryIdentity(q)&&e.statistics&&Number.isFinite(e.statistics.count)&&e.statistics.count>=0&&
-  (q.metric==='salary'?e.statistics.salary_count>0&&e.statistics.salary_count<=e.statistics.count:['tasks','skills'].includes(q.metric)?e.statistics.count>0&&e.items?.length>0:q.metric==='interviews'?e.interview?.sources?.length>0:true);
+  (q.metric==='salary'?e.statistics.salary_count>0&&e.statistics.salary_count<=e.statistics.count:['tasks','skills'].includes(q.metric)?e.statistics.count>0&&(q.keyword_search?e.keyword_result?.version===KEYWORD_SEARCH_VERSION&&e.statistics.keyword_document_count>0:e.items?.length>0):q.metric==='interviews'?e.interview?.sources?.length>0:true);
  return {key:queryIdentity(q),status:status==='answered'&&enough?'completed':status==='failed'?'failed':'pending',reason:status==='answered'&&!enough?'evidence_insufficient':status==='answered'?null:status};
 }
 export function explanationOutcome(question,complete){return {key:hash({kind:'explanation',question}),status:complete?'completed':'pending',reason:complete?null:'explanation_incomplete'};}
@@ -151,9 +153,9 @@ export function reusableTaskEvidence(state,q,publication){
   const t=state.userTasks?.tasks[saved.taskId],e=saved.evidence,p=e.provenance;
   if(!t||!t.needs.some(n=>n.key===key&&n.status!=='superseded')||t.revision<saved.taskRevision||queryIdentity(e)!==key)continue;
   if(p.generation!==publication.id||p.classifier!==publication.version||p.rules!==publication.rules_hash||String(p.revision)!==String(publication.revision))continue;
-  if(['skills','tasks'].includes(q.metric)&&p.keyword_version!==FIELD_KEYWORD_VERSION)continue;
+  if(['skills','tasks'].includes(q.metric)&&(p.keyword_version!==FIELD_KEYWORD_VERSION||p.keyword_search_version!==KEYWORD_SEARCH_VERSION))continue;
   if(q.metric==='salary'&&!hasFocusedSalaryScope(q)&&e.salary_experience?.version!==SALARY_SERIES_VERSION)continue;
-  return {...copy(e),id:q.id,question:q.question,...(q.metric==='salary'?{salary_axis:q.salary_axis||'roles'}:{}),reused_from:{ref,task_id:saved.taskId,revision:saved.taskRevision,turn_id:saved.turnId,validated_generation:publication.id}};
+  return {...copy(e),id:q.id,question:q.question,...(isKeywordMetric(q)?{keyword_view:keywordView(q)}:{}),...(q.metric==='salary'?{salary_axis:q.salary_axis||'roles'}:{}),reused_from:{ref,task_id:saved.taskId,revision:saved.taskRevision,turn_id:saved.turnId,validated_generation:publication.id}};
  }
  return null;
 }

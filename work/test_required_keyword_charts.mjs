@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {renderConsultationAnswer} from './consultation-answer.mjs';
 import {evidenceBlocks,validateInsightResponse} from './insight-query-agent.mjs';
-const evidence=['甲方向','乙方向','丙方向'].map((role,i)=>({id:'q'+(i+1),role,metric:'tasks',question:'职责',filters:{},statistics:{count:8,tagged_count:8},items:[{name:'需求分析',count:5,evidence:[{quote:'负责需求分析'}]}],provenance:{revision:'v',prepared_at:'2026-12-05'}}));
+const evidence=['甲方向','乙方向','丙方向'].map((role,i)=>({id:'q'+(i+1),role,metric:'tasks',keyword_view:'wordcloud',question:'职责',filters:{},statistics:{count:8,tagged_count:8},items:[{name:'需求分析',count:5,evidence:[{quote:'负责需求分析'}]}],provenance:{revision:'v',prepared_at:'2026-12-05'}}));
 const text={type:'text',text:'几个方向的工作重点不同。',refs:['q1','q2','q3']};
 test('text-only composition retains every nonempty duties cloud with role and scope labels',()=>{
  const blocks=renderConsultationAnswer({blocks:[text]},{plan:{},evidence});
