@@ -37,6 +37,46 @@ test('does not discard nonempty unknown fields, false, zero or nested placeholde
   }
 });
 
+test('removes only exact redundant root keyword arrays and records retained paths',()=>{
+  const raw=fixture();raw.retrieval.skill_keywords=['接口测试','自动化测试'];raw.retrieval.business_keywords=['软件质量保障'];
+  for(const key of ['skill_keywords','business_keywords'])raw[key]=structuredClone(raw.retrieval[key]);
+  const before=JSON.stringify(raw),cleaned=cleanAnnotationSchemaResponse(raw);
+  assert.deepEqual(cleaned.cleanup.duplicateFields,[{field:'$.skill_keywords',retained:'$.retrieval.skill_keywords'},{field:'$.business_keywords',retained:'$.retrieval.business_keywords'}]);
+  assert.deepEqual(cleaned.cleanup.removedFields,['$.skill_keywords','$.business_keywords']);
+  assert.deepEqual(validateAnnotationSchema(cleaned.value,role).retrieval,raw.retrieval);
+  assert.equal(JSON.stringify(raw),before);assert.deepEqual(cleanAnnotationSchemaResponse(cleaned.value).cleanup.duplicateFields,[]);
+});
+
+test('conflicting, reordered, misplaced-only and invalid keyword copies still fail',()=>{
+  for(const mutate of [
+    raw=>raw.skill_keywords=['不同技能'],raw=>raw.skill_keywords.reverse(),
+    raw=>delete raw.retrieval.skill_keywords,raw=>raw.retrieval.skill_keywords='接口测试',
+    raw=>raw.business_keywords=['不同业务'],raw=>raw.classification.skill_keywords=['接口测试'],
+  ]){
+    const raw=fixture();raw.retrieval.skill_keywords=['接口测试','自动化测试'];raw.retrieval.business_keywords=['质量保障'];
+    raw.skill_keywords=[...raw.retrieval.skill_keywords];raw.business_keywords=[...raw.retrieval.business_keywords];mutate(raw);
+    assert.throws(()=>validate(raw));
+  }
+  const invalid=fixture();invalid.retrieval.skill_keywords=[17];invalid.skill_keywords=[17];assert.throws(()=>validate(invalid),/字段无效/);
+});
+
+test('duplicate cleanup cannot repair missing necessary content',()=>{
+  for(const remove of [raw=>delete raw.definition,raw=>delete raw.classification,raw=>delete raw.semantics.skills,raw=>delete raw.retrieval.duty_keywords]){
+    const raw=fixture();raw.retrieval.skill_keywords=['接口测试'];raw.skill_keywords=['接口测试'];remove(raw);assert.throws(()=>validate(raw));
+  }
+});
+
+test('saved duplicate-keyword attempt recovers without a model request and retains raw evidence',async()=>{
+  const dir=await directory(),id=randomUUID(),raw=fixture();raw.retrieval.skill_keywords=['接口测试'];raw.retrieval.business_keywords=['质量保障'];
+  raw.skill_keywords=[...raw.retrieval.skill_keywords];raw.business_keywords=[...raw.retrieval.business_keywords];
+  const file=path.join(dir,'attempts',id+'.json');await write(file,{id,inputFile,role,notes:'',createdAt:'2020-01-01T00:00:00.000Z',response:raw});
+  await write(path.join(dir,'index.json'),{[schemaHash([inputFile,role])]:{lastAttempt:{id,status:'failed'}}});
+  const before=await fs.readFile(file,'utf8');let calls=0;
+  const service=createAnnotationSchemas(dir,{directory:dir,model:{request:async()=>{calls++;throw Error('must not request');},status:async()=>({configured:true})}});
+  const recovered=await service.recoverDraft({inputFile,role,id});assert.equal(calls,0);assert.equal(recovered.cleanup.duplicateFields.length,2);
+  assert.equal(await fs.readFile(file,'utf8'),before);assert.equal((await service.status(inputFile,role)).draft.id,recovered.id);
+});
+
 test('missing required fields and invalid values still fail; known valid empties and v1 hashes stay unchanged',()=>{
   const missing=[['schema_version'],['role'],['definition'],['classification'],['semantics'],['retrieval'],...['include','exclude','review','positive_examples','negative_examples'].map(key=>['classification',key]),...['title','duties','reason'].map(key=>['classification','positive_examples',0,key]),...['skills','tasks','domains','industries'].flatMap(key=>[['semantics',key],...['definition','include','exclude','normalization'].map(field=>['semantics',key,field])]),...['title_keywords','duty_keywords','adjacent_keywords'].map(key=>['retrieval',key]),['semantics','skills','normalization',0,'canonical'],['semantics','skills','normalization',0,'aliases']];
   for(const location of missing){const raw=fixture();delete target(raw,location.slice(0,-1))[location.at(-1)];raw.extra={};assert.throws(()=>validate(raw),undefined,location.join('.'));}
