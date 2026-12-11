@@ -375,7 +375,7 @@ export function createResumeMatchingHandler(service){
     const send=(code,value)=>{res.writeHead(code,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});res.end(JSON.stringify(value));return true;};
     try{
       const url=new URL(req.url,'http://localhost');
-      if(req.method==='GET'&&pathname==='/api/resume-matching')return send(200,await service.status());
+      if(req.method==='GET'&&pathname==='/api/resume-matching')return send(200,url.searchParams.get('summary')==='1'?{busy:service.busy}:await service.status());
       if(req.method==='GET'&&pathname==='/api/resume-matching/result')return send(200,await service.result(url.searchParams.get('id')));
       if(req.method==='GET'&&pathname==='/api/resume-matching/conversation')return send(200,await service.conversation(url.searchParams.get('id')));
       if(req.method!=='POST')return send(405,{error:'请求方法不支持'});
