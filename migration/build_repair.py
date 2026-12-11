@@ -1,5 +1,5 @@
 """Build the private repair assets; the password file is deliberately outside them."""
-import argparse,datetime,json,os,secrets,shutil,subprocess
+import argparse,datetime,hashlib,json,os,secrets,shutil,subprocess
 from pathlib import Path
 from repair import RULE_FILES,read,save,sha,rules_hash,verify_runtime_zip
 
@@ -22,7 +22,12 @@ def main():
     result=subprocess.run(args,capture_output=True,text=True,encoding='utf-8',timeout=300)
     if result.returncode:raise RuntimeError('Session export failed: '+result.stderr.strip()[:500])
     sessions=json.loads(result.stdout);original=read(a.manifest)
-    reference={'snapshotId':original['snapshotId'],'createdAt':datetime.datetime.now(datetime.timezone.utc).isoformat(),'rulesHash':rules_hash(project),'ruleFiles':{name:sha(project/name) for name in RULE_FILES},'snapshotCounts':original['databases']['runtime/service/服务库/岗位服务库.sqlite']['tableCounts'],'sessions':sessions}
+    formats={}
+    for name in RULE_FILES:
+        raw=(project/name).read_bytes();normalized=raw.replace(b'\r\n',b'\n')
+        newline='lf' if b'\r\n' not in raw else 'crlf' if raw.count(b'\r\n')==raw.count(b'\n') else 'mixed'
+        formats[name]={'normalizedSha256':hashlib.sha256(normalized).hexdigest(),'newline':newline}
+    reference={'snapshotId':original['snapshotId'],'createdAt':datetime.datetime.now(datetime.timezone.utc).isoformat(),'rulesHash':rules_hash(project),'ruleFiles':{name:sha(project/name) for name in RULE_FILES},'ruleFormats':formats,'snapshotCounts':original['databases']['runtime/service/服务库/岗位服务库.sqlite']['tableCounts'],'sessions':sessions}
     save(output/'source-reference.json',reference)
     for name in ['repair.py','restore.py','session-transfer.mjs','electron-integrity.json','REPAIR.md']:shutil.copy2(tools/name,output/name)
     shutil.copy2(a.electron_zip,output/integrity['archive'])

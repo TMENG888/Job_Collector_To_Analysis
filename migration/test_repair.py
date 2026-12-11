@@ -67,5 +67,23 @@ class RepairTests(unittest.TestCase):
             with patch.object(repair.urllib.request,'build_opener',return_value=opener):
                 with self.assertRaisesRegex(RuntimeError,'checksum failed'):repair.download_large({'size':5,'url':'https://api.github.com/repos/test/assets/1'},'test-auth',target,'0'*64)
             self.assertFalse(target.exists());self.assertFalse(target.with_suffix('.zip.download').exists())
+    def test_line_ending_repair_reuses_source_hash_without_changing_rule_content(self):
+        with self.temporary() as directory:
+            root=Path(directory);formats={};hashes={};source=[]
+            for i,name in enumerate(repair.RULE_FILES):
+                raw=('const example'+str(i)+'=1;\n// 中文\n').encode();desired=raw.replace(b'\n',b'\r\n') if i%2 else raw
+                file=root/'project'/name;file.parent.mkdir(parents=True,exist_ok=True);file.write_bytes(raw)
+                formats[name]={'normalizedSha256':hashlib.sha256(raw).hexdigest(),'newline':'crlf' if i%2 else 'lf'};hashes[name]=hashlib.sha256(desired).hexdigest();source.append(desired.decode())
+            ref={'ruleFiles':hashes,'ruleFormats':formats,'rulesHash':hashlib.sha256('\n'.join(source).encode()).hexdigest()}
+            before=repair.rules_hash(root/'project');plans=repair.plan_rule_line_endings(root,ref)
+            self.assertEqual(len(plans),3);self.assertEqual(repair.rules_hash(root/'project'),before)
+            for file,data in plans:file.write_bytes(data)
+            self.assertEqual(repair.rules_hash(root/'project'),ref['rulesHash'])
+            first=root/'project'/repair.RULE_FILES[0];first.write_bytes(first.read_bytes()+b'// semantic rule change\n')
+            self.assertEqual(repair.plan_rule_line_endings(root,ref),[])
+    def test_mixed_or_missing_rule_format_never_changes_rules(self):
+        with self.temporary() as directory:
+            root=Path(directory);first=root/'project'/repair.RULE_FILES[0];first.parent.mkdir(parents=True);first.write_bytes(b'line1\nline2\r\n')
+            self.assertEqual(repair.plan_rule_line_endings(root,{'ruleFormats':{repair.RULE_FILES[0]:{'newline':'mixed'}}}),[])
 
 if __name__=='__main__':unittest.main()

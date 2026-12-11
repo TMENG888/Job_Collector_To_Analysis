@@ -104,6 +104,21 @@ def database_report(file,tables):
         return result
     finally:db.close()
 def rules_hash(project):return hashlib.sha256('\n'.join((project/name).read_bytes().decode('utf-8') for name in RULE_FILES).encode('utf-8')).hexdigest()
+def plan_rule_line_endings(destination,reference):
+    project=destination/'project';plans=[];proposed=[]
+    for name in RULE_FILES:
+        file=project/name;raw=file.read_bytes();spec=reference.get('ruleFormats',{}).get(name)
+        if not spec or spec.get('newline') not in ['lf','crlf']:return []
+        normalized=raw.replace(b'\r\n',b'\n')
+        if hashlib.sha256(normalized).hexdigest()!=spec['normalizedSha256']:return []
+        expected=normalized.replace(b'\n',b'\r\n') if spec['newline']=='crlf' else normalized
+        if hashlib.sha256(expected).hexdigest()!=reference['ruleFiles'][name]:return []
+        proposed.append(expected.decode('utf-8'))
+        if raw!=expected:
+            if project.resolve() not in file.resolve().parents:raise RuntimeError('Rule file leaves the project directory')
+            plans.append((file,expected))
+    if hashlib.sha256('\n'.join(proposed).encode('utf-8')).hexdigest()!=reference['rulesHash']:return []
+    return plans
 def audit(destination,reference):
     project=destination/'project';data=destination/'runtime/preview/data'
     configs={}
@@ -167,7 +182,7 @@ def main():
     if original.get('snapshotId')!=reference['snapshotId']:raise RuntimeError('Repair snapshot does not match this deployment')
     if manifest.get('sourceSnapshotId')!=reference['snapshotId']:raise RuntimeError('Repair reference identity differs from manifest')
     stopped(destination);verify_runtime_zip(package/integrity['archive'],integrity)
-    report=audit(destination,reference);plans=plan_configs(destination)
+    report=audit(destination,reference);plans=plan_configs(destination);rule_plans=plan_rule_line_endings(destination,reference)
     node=destination/'dependencies/node/node.exe'
     pairs=restore.replacements(original,destination)
     stamp=datetime.datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+os.urandom(3).hex();work=destination/'.migration-repair'/stamp;work.mkdir(parents=True)
@@ -180,7 +195,7 @@ def main():
         if result.returncode:raise RuntimeError('Session import failed: '+result.stderr.strip()[:500])
         return json.loads(result.stdout)
     try:
-        report['sessions']=run(True);report['configChanges']=[str(p) for p,_ in plans]
+        report['sessions']=run(True);report['configChanges']=[str(p) for p,_ in plans];report['ruleLineEndingChanges']=[str(p) for p,_ in rule_plans]
         save(work/'check.json',report)
         if args.apply:
             stopped(destination)
@@ -189,10 +204,14 @@ def main():
             for file,obj in plans:
                 if file.exists():shutil.copy2(file,work/(file.name+'.before'))
                 save(file,obj)
+            for file,raw in rule_plans:
+                backup=work/'rules'/file.relative_to(destination/'project');backup.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(file,backup)
+                file.write_bytes(raw)
             report['after']=audit(destination,reference);report['applied']=True
         save(work/'report.json',report)
     finally:password_path.unlink(missing_ok=True)
-    print(json.dumps({'applied':bool(args.apply),'sessions':report['sessions'],'sameRules':report['sameRules'],'cachedRowsForTargetRules':report['cachedRowsForTargetRules'],'report':str(work/'report.json')},ensure_ascii=True))
+    final=report.get('after',report)
+    print(json.dumps({'applied':bool(args.apply),'sessions':report['sessions'],'sameRules':final['sameRules'],'cachedRowsForTargetRules':final['cachedRowsForTargetRules'],'lineEndingFilesRestored':len(rule_plans) if args.apply else 0,'report':str(work/'report.json')},ensure_ascii=True))
     print('Repair applied. Start the application and verify history, profiles and queries.' if args.apply else 'Check only. Repeat with --apply to import. No runtime/session files were changed.')
 if __name__=='__main__':
     try:main()
