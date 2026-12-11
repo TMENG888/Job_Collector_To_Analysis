@@ -41,7 +41,26 @@ export async function collectionSourceHistory(database,{taskDirectory,includeArc
 // Source history is a coverage hint. Actual admission is always measured on
 // accumulated, deduplicated JD evidence; no title/keyword hit counts as positive.
 export function createTargetTrainingReadiness({directory,history,countSources,service,modelFactory,now=Date.now}){
-  const pending=new Map();
+  const pending=new Map(),savedPending=new Map();
+  async function readSaved(role){
+    if(typeof role!=='string'||!role.trim()||role.length>100)throw Error('无效目标岗位');
+    role=role.trim();if(savedPending.has(role))return savedPending.get(role);
+    const op=(async()=>{
+      const prior=await read(path.join(directory,hash(role),'latest.json'));
+      const schema=(await service.schemas.status('kb://all',role)).approved;
+      const identity={role,scope:'kb://all',sampleCount:500,schema:schema?.sha256||null,schemaId:schema?.id||null};
+      const usage={input:0,output:0,requests:0,estimate:0,unknown:0};
+      if(!prior)return {role,status:'not_evaluated',sufficient:false,candidates:null,usable:null,identity,usage,message:'尚无已保存的疑似评估；未启动评估或训练。'};
+      let current,reason;
+      try{current=await service.samplingIdentity('kb://all',role,{trainingScope:'all'});
+        if(current?.threshold!==.36||!current.versions||['scope','schema','index','extractor','embedding','policy'].some(k=>current.versions[k]==null||current.versions[k]!==prior.versions?.[k]))reason='数据范围、规范、模型、索引或阈值策略版本已变化';
+      }catch{reason='当前版本暂不可核验';}
+      const compatible=!reason;
+      return {...prior,identity,usage,incurredUsage:prior.usage,reused:true,assessmentStatus:prior.status,compatible,stale:!compatible,verifiedAt:new Date(now()).toISOString(),
+        sufficient:compatible&&prior.sufficient===true,canPrepare:compatible&&prior.canPrepare===true,status:compatible?prior.status:'stale',
+        message:compatible?`已读取并核验 ${prior.checkedAt} 的疑似评估：${prior.message||prior.status}。本次未重新计算或调用模型。`:`已有 ${prior.checkedAt} 的历史评估，但${reason}；历史数量仅供追溯，不能直接作为本次训练准入。`};
+    })();savedPending.set(role,op);try{return await op;}finally{savedPending.delete(role);}
+  }
   async function reuseCandidates(role,sourceRole){
     const unavailable=message=>({role,sufficient:false,canPrepare:false,requiresSemanticRecall:true,candidates:null,usable:null,reuseNotice:message});
     try{
@@ -125,5 +144,5 @@ export function createTargetTrainingReadiness({directory,history,countSources,se
         message:p.annotationReadiness?.message||r?.message||'候选检查尚未完成',scopeNotice:'先检查历史检索范围，再在累计全库去重正文中按目标技能、职责验证；来源相关不计作正例。'});
     }catch(e){add(e.usage);return save({status:'probe_failed',sources:sources||[],message:`数据探测未完成：${clean(e)}。不能据此判断缺少岗位数据。`});}
   }
-  return {inspect,inspectSources:(role)=>inspect(role,{stage:'sources'}),reuseCandidates,history};
+  return {inspect,readSaved,inspectSources:(role)=>inspect(role,{stage:'sources'}),reuseCandidates,history};
 }

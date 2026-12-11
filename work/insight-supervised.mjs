@@ -56,6 +56,19 @@ export async function readClassifierRows(dataDir,uri,limit=12000){
     return {rows,total};
   }finally{db.close();}
 }
+// Same active-source boundary as readClassifierRows, without loading JD bodies.
+// content_hash is the ingestion identity for raw content; membership/archive
+// changes also alter this ordered scope manifest.
+export function classifierSourceRevision(dataDir,uri){
+  const url=new URL(uri);if(url.protocol!=='kb:'||!['task','all'].includes(url.hostname))throw Error('训练身份仅支持知识库范围');
+  const db=new DatabaseSync(knowledgeDatabasePath(dataDir),{readOnly:true});
+  try{
+    const task=url.hostname==='task'?decodeURIComponent(url.pathname.slice(1)):'';
+    const from=task?'jobs j JOIN memberships m ON m.job_key=j.job_key WHERE m.task_id=?':'jobs j WHERE EXISTS (SELECT 1 FROM memberships m JOIN tasks t ON t.task_id=m.task_id WHERE m.job_key=j.job_key AND t.archived=0)';
+    const digest=createHash('sha256');for(const row of db.prepare(`SELECT j.job_key,j.content_hash FROM ${from} ORDER BY j.job_key`).iterate(...(task?[task]:[])))digest.update(JSON.stringify([row.job_key,row.content_hash])+'\n');
+    return digest.digest('hex');
+  }finally{db.close();}
+}
 export function candidateRows(rows){
   const seen=new Set();return rows.map(row=>{
     const title=redact(row.job_name??row['岗位名称']),body=redact(row.job_description??row['岗位描述']);
@@ -134,19 +147,27 @@ export function createInsightSupervisedHandler(service,resolveScope){
     }catch(error){json(400,{error:String(error.message).replace(/sk-[\w.\-]+/g,'[密钥隐藏]').slice(0,1900)});}return true;
   };
 }
-export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=classifierCredentials(dataDir),readRows=(uri,limit)=>readClassifierRows(dataDir,uri,limit),readTrainingPool=options=>readLibraryTrainingPool(dataDir,options),semanticRecall=createTrainingSemanticRecall({dataDir}),directory=classifierRoot(dataDir),trainRunner,beforeStart=async()=>{},beforeDelete=async()=>{},publishJoint,schemas=createAnnotationSchemas(dataDir,{directory:path.join(directory,'schemas')}),experiment=false,sampleRows=sampleClassifierRows,requestDelayMs=350,requestConcurrency=4}={}){
+export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=classifierCredentials(dataDir),readRows=(uri,limit)=>readClassifierRows(dataDir,uri,limit),readTrainingPool=options=>readLibraryTrainingPool(dataDir,options),sourceRevision=null,semanticRecall=createTrainingSemanticRecall({dataDir}),directory=classifierRoot(dataDir),trainRunner,beforeStart=async()=>{},beforeDelete=async()=>{},publishJoint,schemas=createAnnotationSchemas(dataDir,{directory:path.join(directory,'schemas')}),experiment=false,sampleRows=sampleClassifierRows,requestDelayMs=350,requestConcurrency=4}={}){
   if(!Number.isInteger(requestConcurrency)||requestConcurrency<1||requestConcurrency>8)throw Error('标注并发须为1–8路');
   let active=null,catalogCache=null;
   const filename=id=>{if(!/^[a-f0-9-]{36}$/.test(String(id)))throw Error('无效训练任务ID');return path.join(directory,id,'state.json');};
   const indexFile=path.join(directory,'index.json'),activeFile=path.join(directory,'active.json');
   const lockFile=path.join(directory,'run.lock');
-  const semanticSummaries=new Map();
+  const semanticSummaries=new Map(),sourceIdentities=new Map();
+  const identityFile=path.join(directory,'scope-identities.json');
+  async function rememberScope(uri,revision,scope){
+    if(revision==null)return;
+    const saved=await read(identityFile,{});saved[uri]={revision,scope};await save(identityFile,saved);
+    sourceIdentities.set(uri,{revision,promise:Promise.resolve(scope)});
+  }
   const retired=run=>run&&isClassifierRetired(run.role,run.createdAt||'1970-01-01',directory);
   async function selectTrainingRows(inputFile,role,count,frozen,{trainingScope='dataset',keywords='',signal,allowCompute=false}={}){
     if(!experiment){
-      const source=await readRows(trainingScope==='all'?'kb://all':inputFile,null);
+      const uri=trainingScope==='all'?'kb://all':inputFile,revision=sourceRevision?await sourceRevision(uri):null;
+      const source=await readRows(uri,null);
       const candidates=candidateRows(source.rows);
       source.candidateRevision=hash(candidates.map(r=>[r.source_key,r.content_hash,hash(r.body)]));
+      if(sourceRevision&&await sourceRevision(uri)===revision)await rememberScope(uri,revision,source.candidateRevision);
       const recall=await semanticRecall.recall({rows:candidates,schema:frozen.schema,allowCompute,signal});
       return {source,selected:selectSemanticTrainingSamples(candidates,recall,count)};
     }
@@ -530,6 +551,25 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
         models.push(await modelSpec(item.runId,item.inputFile,{role:item.role}));
       }
       return models;
+    },
+    async samplingIdentity(inputFile,role,{trainingScope='all',allowScopeScan=sourceRevision==null}={}){
+      const approved=(await schemas.status(inputFile,role)).approved;
+      if(!approved)return {schemaId:null,versions:null};
+      const uri=trainingScope==='all'?'kb://all':inputFile,revision=sourceRevision?await sourceRevision(uri):null;
+      let entry=sourceIdentities.get(uri);
+      if(!entry&&sourceRevision){const saved=(await read(identityFile,{}))[uri];if(saved?.revision===revision)entry={revision,promise:Promise.resolve(saved.scope)};}
+      if(!entry||revision==null||entry.revision!==revision){
+        if(!allowScopeScan)throw Error('岗位范围签名尚未核验或已变化；只读查询不会重新扫描正文');
+        const promise=(async()=>{
+          const source=await readRows(uri,null),candidates=candidateRows(source.rows);
+          if(sourceRevision&&await sourceRevision(uri)!==revision)throw Error('岗位范围在核验期间变化，请刷新');
+          const scope=hash(candidates.map(r=>[r.source_key,r.content_hash,hash(r.body)]));
+          await rememberScope(uri,revision,scope);return scope;
+        })();entry={revision,promise};sourceIdentities.set(uri,entry);
+        promise.catch(()=>{if(sourceIdentities.get(uri)===entry)sourceIdentities.delete(uri);});
+      }
+      const scope=await entry.promise,semantic=await semanticRecall.identity();
+      return {schemaId:approved.id,versions:{scope,schema:approved.sha256,index:semantic.index,extractor:semantic.extractor,embedding:semantic.embedding,policy:semantic.policy},threshold:semantic.threshold};
     },
     async previewSampling(inputFile,role,sampleCount=CLASSIFIER_SAMPLE_COUNT,options={}){
       if(!experiment&&sampleCount!==CLASSIFIER_SAMPLE_COUNT)throw Error('岗位分类器标注量固定为500条');

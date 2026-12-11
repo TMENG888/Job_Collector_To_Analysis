@@ -110,7 +110,25 @@ export function createTrainingSemanticRecall({dataDir,directory=path.join(dataDi
     await writeJsonAtomic(cacheFile,result);return result;
     }finally{await lock.close();await fs.unlink(lockFile);}
   }
-  return {recall};
+  // Metadata only: never score JDs, create vectors, or call an API when
+  // checking whether a saved assessment still describes the current index.
+  async function identity(){
+    const policy=validateTrainingSemanticPolicy(await read(policyFile));
+    config??=await fullJobIndexConfig(dataDir);
+    if(!uie&&!config)throw Error('尚未配置技能职责提取模型');
+    uie??=createConfiguredJobExtractor(config);
+    embeddings??=(await import('./matching_embeddings.mjs')).createMatchingEmbeddings({dataDir,directory:path.join(directory,'vectors')});
+    const extractor=await uie.signature();
+    validateTrainingSemanticPolicy(policy,{uieIdentity:extractor,embeddingIdentity:embeddings.identity});
+    const shared=await semanticRuntime(dataDir);
+    if(!shared||shared.identity!==extractor)throw Error('共享索引版本尚未核验');
+    const store=openSemanticStore(shared.config.directory,{readOnly:true});
+    try{
+      if(store.meta('embedding_identity')!==embeddings.identity)throw Error('共享索引向量模型已变化');
+      return {index:Number(store.meta('revision')||0),extractor,embedding:embeddings.identity,policy:semanticHash(policy),threshold:policy.threshold};
+    }finally{store.close();}
+  }
+  return {recall,identity};
 }
 
 export function selectSemanticTrainingSamples(rows,recall,count){

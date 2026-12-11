@@ -1,3 +1,4 @@
+import {completedCollectionRead} from './collection-result-recovery.mjs';
 import {attachmentMetadata} from '../job_collector_ui/public/assistant-attachments.js';
 import {collectionActions,updateCollectionTurn,foldCollectionCancelReceipts,isCollectionCancelReceipt} from '../job_collector_ui/public/collection-turn-update.js';
 import {createToolCapabilitySession,handoffName} from './assistant_node_capabilities.mjs';
@@ -690,7 +691,9 @@ export function createChatAgent({getModel=async()=>({}),getRoleCatalog=null,quer
               const reasons={http_401:'DeepSeek/API 密钥认证失败',http_402:'模型账户余额不足',http_400:'模型请求参数不兼容',http_404:'模型或接口不存在',http_429:'模型请求受到速率限制',timeout:'模型请求超时',output_limit:'模型输出达到长度上限',tool_retry_limit:'工具重复失败，已拦截重试',tool_execution_failed:'本轮工具已调用但未成功，请查看执行记录中的具体失败原因'};
               execution='local-fallback';warning=`${reasons[modelRun.error_code]||'模型执行或证据引用验证未通过'}；以下保留真实本地工具结果，并非模型最终回答。`;
               emit('phase',{phase:'fallback',message:'模型结果未通过核验，正在整理真实工具结果'});
-              if(collectionMode){const failure=collectionToolFailure(new Error(reasons[modelRun.error_code]||error.message));results.push(failure);}
+              const completedRead=collectionMode&&collectionIntent?.kind==='read'?completedCollectionRead(results):null;
+              if(completedRead){warning='只读查询已完成；模型整理回答未完成，以下保留真实查询结果。';modelRun.completed_read_preserved=true;}
+              else if(collectionMode){const failure=collectionToolFailure(new Error(reasons[modelRun.error_code]||error.message));results.push(failure);}
               const fallback=(interviewFlow?results.findLast(r=>r.mode==='interviews'):null)||results.findLast(r=>r.mode==='salary_benchmark')||results.findLast(r=>r.mode==='match'&&r.sources?.length)||results.findLast(r=>r.sources?.length)||(collectionMode?results.at(-1):null);
               if(fallback)answer=readable(fallback);
               else if(capabilities.audit.length)answer='所需处理能力已转交，但原需求尚未完成。已保留原问题与条件，请查看执行记录中的失败原因后继续。';
@@ -767,7 +770,7 @@ export function createChatAgent({getModel=async()=>({}),getRoleCatalog=null,quer
         if(capabilities)turn.capability_execution={node:capabilities.node,handoffs:capabilities.audit};
         if(capabilities&&turn.task){
           turn.task.limits.model_rounds=MAX_ROUNDS+capabilities.audit.length;
-          if(modelRun?.error_code&&capabilities.audit.length&&!prepared?.action){
+          if(modelRun?.error_code&&!modelRun.completed_read_preserved&&capabilities.audit.length&&!prepared?.action){
             turn.task.status='failed';turn.task.unfinished={reason:modelRun.error_code,message:redactPersonalInfo(userMessage),filters:queryFilters};
           }
         }

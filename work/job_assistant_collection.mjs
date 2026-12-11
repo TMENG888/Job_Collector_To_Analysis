@@ -13,7 +13,7 @@ const defaultPlatforms=Object.keys(platforms).filter(collectionChannelAvailable)
 const actions={create:'仅创建采集任务',create_start:'创建并启动采集',resume:'启动／断点续爬',pause:'安全暂停采集',export:'导出最新数据'};
 export const collectionTools=[
   {name:'collection_source_history',description:'读取知识库全部仍保留的历史入库来源元数据，包括已不在当前采集中心的旧任务及归档来源。历史数据目录以本工具为准；当前采集任务/待核实面板不是全部历史。省略role列全目录；给role判断同义、衍生或上位职业覆盖。source taskId是来源标识，runtime_task_available=false时不能用它续爬或查当前进度。返回真实检索词、来源入库量、目录范围与完整性，不估算正例、不计算向量、不标注训练。',properties:{role:{type:'string',maxLength:100}}},
-  {name:'collection_suspected_candidates',description:'独立查看目标岗位已有的疑似数据量评估：TextCNN技能职责双路相似度调和平均0.36、143疑似门槛和索引状态。role必填。不能用全库正文总量当疑似正例数；尚无评估时需单独确认疑似评估步骤，不能直接展示标注训练卡。本工具不生成规范、不调用向量API、不标注训练。',properties:{role:{type:'string',maxLength:100}}},
+  {name:'collection_suspected_candidates',description:'只读核对目标岗位跨咨询关联的原准备/训练任务及已有疑似评估，优先报告真实任务ID和当前状态，不将已评估或训练中描述为尚未评估。已有统计版本变化时报告历史值与过期原因，不重新评分全库。疑似评估口径：TextCNN技能职责双路相似度调和平均0.36、143疑似门槛和索引状态。role必填。不能用全库正文总量当疑似正例数；尚无评估时需单独确认疑似评估步骤，不能直接展示标注训练卡。本工具不生成规范、不调用向量API、不标注训练。',properties:{role:{type:'string',maxLength:100}}},
   {name:'collection_data_readiness',description:'只读待核实岗位数据目录与训练准备数量，与待核实右侧面板同源。省略task_id列出所有有入库数据的采集任务及检索词、入库量、已有疑似量和统计时效，无需当前会话关联任务；指定目录返回的task_id刷新该任务TextCNN技能职责双路调和平均0.36的疑似数、缺字段与索引进度、143疑似/125标注正例门槛。不等于已发布岗位目录；未知数量不是0，疑似不是已标注正例。只读，不生成规范、不调用向量API、不启动采集标注训练。',properties:{task_id:{type:'string',maxLength:120}}},
   {name:'collection_tasks',description:'读取当前可管理采集任务的进度，并附带历史入库来源目录。tasks仅是当前任务；source_snapshot才覆盖知识库保留的历史来源，历史来源不一定仍有可运行任务。不要用当前任务数表示全部采集历史。不是岗位正文检索。',properties:{}},
   {name:'collection_task_status',description:'按任务ID读取最新采集进度、渠道计数、配置和异常。',properties:{task_id:{type:'string',maxLength:120}}},
@@ -53,7 +53,7 @@ function signature(task){return digest([task.id,task.label,task.status,task.curr
 function requireKeys(args,allowed){if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).some(k=>!allowed.includes(k)))throw new Error('采集工具参数不受支持');}
 export function publicCollectionAction(plan){return {id:plan.id,version:plan.version||1,replaces_action_id:plan.replaces_action_id,...(plan.parentTaskId?{parentTaskId:plan.parentTaskId}:{}),action:plan.action,title:actions[plan.action],status:plan.status,task:plan.task,config:plan.config,expires_at:plan.expires_at,created_at:plan.created_at,warning:plan.warning,receipt:plan.receipt||null};}
 
-export function createCollectionControl({baseUrl,fetcher=fetch,getCities=()=>['北京','上海','广州','深圳','杭州','成都'],storageDir,dataDiskDir=storageDir,resourceGuard=assertCollectorResources,diskProbe=fs.statfs,sourceHistory,candidateReadiness,publishedReadiness,now=Date.now}={}){
+export function createCollectionControl({baseUrl,fetcher=fetch,getCities=()=>['北京','上海','广州','深圳','杭州','成都'],storageDir,dataDiskDir=storageDir,resourceGuard=assertCollectorResources,diskProbe=fs.statfs,sourceHistory,candidateReadiness,rolePreparation,publishedReadiness,now=Date.now}={}){
   const origin=new URL(baseUrl);if(origin.protocol!=='http:'||!['127.0.0.1','localhost'].includes(origin.hostname)||origin.pathname!=='/'||origin.username||origin.password||origin.search||origin.hash)throw new Error('采集控制仅允许固定本机业务服务');
   async function api(route,body){
     const response=await fetcher(new URL(route,origin),{signal:AbortSignal.timeout(route.startsWith('/api/insights/collection-readiness/inspect')?100000:20000),...(body===undefined?{}:{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})});
@@ -110,8 +110,10 @@ export function createCollectionControl({baseUrl,fetcher=fetch,getCities=()=>['�
       }
       if(!args.role||!candidateReadiness)throw Error('需要目标岗位和疑似评估服务');
       const snapshot=await candidateReadiness(args.role);
+      const preparation=rolePreparation?await rolePreparation(args.role):null;
       const publication=publishedReadiness?await publicationFacts(args.role):null;
-      return result((snapshot.message||'已读取已有疑似评估结果；未启动标注或训练。')+'本结果仅描述当前候选评估条件，不能推断该方向从未训练或没有已发布数据。',{candidate_readiness:snapshot,...(publication?{publication_state:publication}:{})});
+      const taskMessage=preparation?.training?`原训练任务 ${preparation.training.id}，当前状态 ${preparation.training.status}；${snapshot.sufficient&&preparation.training.status==='needs_validation'?'当前保存的疑似评估已通过，可查看原任务并单独确认继续，尚未进入标注训练。':'请以原任务的实时进度为准。'}`:preparation?.preparation?`已关联原准备任务 ${preparation.preparation.id}，状态 ${preparation.preparation.status}。`:'';
+      return result((snapshot.message||'已读取已有疑似评估结果；未启动标注或训练。')+taskMessage+'本结果仅描述当前候选评估条件，不能推断该方向从未训练或没有已发布数据。',{candidate_readiness:snapshot,...(preparation?{role_preparation:preparation}:{}),...(publication?{publication_state:publication}:{})});
     }
     requireKeys(args,name==='collection_tasks'?[]:['task_id']);
     if(name==='collection_data_readiness'){
