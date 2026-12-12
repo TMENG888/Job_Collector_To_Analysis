@@ -181,7 +181,7 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
       const candidates=candidateRows(source.rows);
       source.candidateRevision=hash(candidates.map(r=>[r.source_key,r.content_hash,hash(r.body)]));
       if(sourceRevision&&await sourceRevision(uri)===revision)await rememberScope(uri,revision,source.candidateRevision);
-      if(revision==null){cached=await samplingCheckpoints.read(key,identity(source.candidateRevision));if(cached.payload)return cached.payload;}
+      if(revision==null){currentSemantic=await semanticIdentity();cached=await samplingCheckpoints.read(key,identity(source.candidateRevision));if(cached.payload)return cached.payload;}
       const recall=await semanticRecall.recall({rows:candidates,schema:frozen.schema,allowCompute,signal});
       const selected=selectSemanticTrainingSamples(candidates,recall,count);
       currentSemantic=await semanticIdentity();

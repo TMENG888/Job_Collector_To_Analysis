@@ -58,3 +58,9 @@ test('a source change during checkpoint verification does not return the stale c
  f.options.sourceRevision=async()=>++checks===1?1:2;
  const result=await f.prepare(f.service());assert.notEqual(result.samplingCheckpoint?.status,'reused');assert.equal(f.stats().recalls,2);assert.equal(f.stats().requests,0);
 });
+
+test('without a source revision, recheck index identity after reading current bodies',async()=>{
+ const f=await fixture();f.options.sourceRevision=null;await f.prepare(f.service());
+ const readRows=f.options.readRows;f.options.readRows=async()=>{const rows=await readRows();f.semantic.index++;return rows;};
+ const next=await f.prepare(f.service());assert.equal(next.samplingCheckpoint.reason,'index_changed');assert.equal(f.stats().recalls,2);assert.equal(f.stats().requests,0);
+});
