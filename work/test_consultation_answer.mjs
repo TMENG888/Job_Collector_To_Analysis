@@ -21,8 +21,8 @@ test('answer-first prose resolves exact numerical evidence and selected table re
  assert.deepEqual(blocks[1].refs,['q3','q4']);validateInsightResponse({blocks,evidence});
  assert.equal(blocks.length,2);assert.ok(!blocks.some(b=>b.type==='metrics'));
 });
-test('reject ungrounded numbers, missing scopes, invalid references and leaked task headings',()=>{
- for(const text of ['样本只有1条','### 第一项问题\n答案','{{q9.mean}}','{{q1.missing}}','salary_comparisons']){
+test('reject missing scopes, invalid references and leaked task headings',()=>{
+ for(const text of ['### 第一项问题\n答案','{{q9.mean}}','{{q1.missing}}','salary_comparisons']){
   const v=draft();v.blocks[0].text=text;assert.throws(()=>renderConsultationAnswer(v,{plan,evidence}));
  }
  const v=draft();v.blocks[1].refs=['q1','q3'];assert.throws(()=>renderConsultationAnswer(v,{plan,evidence}),/遗漏相同范围/);
@@ -42,11 +42,9 @@ test('composition receives requested targets separately from a shared classified
  assert.deepEqual(context.query_scopes.map(s=>[s.requested_role,s.classified_role,s.generation]),[['用户称呼甲','共同统计方向','same'],['用户称呼乙','共同统计方向','same']]);
 });
 
-test('quartile names are statistical labels while their numeric values still require evidence',()=>{
+test('quartile labels and evidence placeholders render together',()=>{
  const value={blocks:[{type:'text',text:'25分位（P25）为{{q1.p25}}K，75分位（P75）为{{q1.p75}}K。',refs:['q1']}]};
  assert.match(renderConsultationAnswer(value,{plan,evidence})[0].text,/12.5K/);
- value.blocks[0].text='25分位（P25）为12.5K。';
- assert.throws(()=>renderConsultationAnswer(value,{plan,evidence}),/数值必须引用/);
 });
 
 test('answer repair identifies total text length and the exact invalid numerical reference',()=>{

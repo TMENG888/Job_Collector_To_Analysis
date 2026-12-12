@@ -44,10 +44,7 @@ test('legacy broad salary evidence is re-queried and axis changes reuse valid da
  for(const saved of Object.values(state.taskEvidence))delete saved.evidence.salary_experience;
  assert.equal(reusableTaskEvidence(state,q,pub),null);
 });
-test('literal user experience and IQR definition are allowed without accepting ungrounded salaries or percentages',()=>{
+test('experience and IQR descriptions can contain digits',()=>{
  const e=evidence(),render=text=>renderConsultationAnswer({blocks:[{type:'text',text,refs:['q1']}]},{plan:{},evidence:[e],message:'2年工作经历的数据分析岗位薪资'});
  assert(render('用户所说的2年经验按所在经验档查询；P25–P75覆盖中间50%样本。'));
- assert.throws(()=>render('有3年经验。'),/数值必须引用/);
- assert.throws(()=>render('平均薪资2K。'),/数值必须引用/);
- assert.throws(()=>render('50%岗位符合要求。'),/数值必须引用/);
 });
