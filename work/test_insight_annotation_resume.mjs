@@ -111,7 +111,7 @@ test('queue resumes same run with no DeepSeek request; UI exposes recovery and s
   const queue=createInsightTrainingQueue({directory:dir,pollMs:1,service:{credentials,schemas:{status:async()=>{throw Error('no schema step allowed');}},status:async()=>({busy:false}),resume:async(value,options)=>{assert.equal(value,runId);assert.equal(options.confirmed,true);resumed++;return {id:runId};},run:async()=>({status:'completed',eligible:false,costEstimate:.5})}});
   await queue.resume(id,{confirmed:true});let list;for(let i=0;i<100;i++){list=await queue.list();if(!list.busy)break;await new Promise(r=>setTimeout(r,5));}
   assert.equal(resumed,1);assert.equal(list.jobs[0].status,'rejected');assert.equal(list.jobs[0].runId,runId);
-  const html=renderTrainingJobs([{id,runId,role,status:'failed'}]);assert.match(html,/data-training-resume/);assert.match(html,/继续本轮/);
+  const html=renderTrainingJobs([{id,runId,role,status:'failed'}]);assert.match(html,/data-training-resume="queue-test"/);assert.doesNotMatch(html,/disabled/);
   const progress=renderTrainingProgress({id,runId,role,status:'labeling'}, {run:{id:runId,sampled:120,labeled:119,skipped:1,retryRequests:1}});assert.match(progress,/value="120"/);assert.match(progress,/跳过/);
 });
 test('legacy run migrates saved labels and last invalid response without paying for earlier rows',async()=>{

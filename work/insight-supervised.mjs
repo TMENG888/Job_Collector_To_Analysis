@@ -1,4 +1,5 @@
 import {classifierTestMetrics} from '../job_collector_ui/public/classifier-metrics.js';
+import {createSamplingCheckpoints,samplingCheckpointIdentity} from './training-sampling-checkpoint.mjs';
 import fs from 'node:fs/promises';
 import {checkPreparationBudget} from './preparation-budget.mjs';
 import fsSync from 'node:fs';
@@ -154,6 +155,7 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
   const indexFile=path.join(directory,'index.json'),activeFile=path.join(directory,'active.json');
   const lockFile=path.join(directory,'run.lock');
   const semanticSummaries=new Map(),sourceIdentities=new Map();
+  const samplingCheckpoints=createSamplingCheckpoints(path.join(directory,'sampling-preparations'));
   const identityFile=path.join(directory,'scope-identities.json');
   async function rememberScope(uri,revision,scope){
     if(revision==null)return;
@@ -164,12 +166,32 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
   async function selectTrainingRows(inputFile,role,count,frozen,{trainingScope='dataset',keywords='',signal,allowCompute=false}={}){
     if(!experiment){
       const uri=trainingScope==='all'?'kb://all':inputFile,revision=sourceRevision?await sourceRevision(uri):null;
+      const key={inputFile:uri,role,count};
+      const semanticIdentity=async()=>semanticRecall.identity?await semanticRecall.identity().catch(()=>null):null;
+      const identity=source=>samplingCheckpointIdentity({...key,schema:frozen.sha256,source,semantic:currentSemantic});
+      let currentSemantic=await semanticIdentity(),cached;
+      if(revision!=null){
+        cached=await samplingCheckpoints.read(key,identity(revision));
+        if(cached.payload&&await sourceRevision(uri)===revision){
+          const after=await semanticIdentity();
+          if(JSON.stringify(after)===JSON.stringify(currentSemantic))return cached.payload;
+        }
+      }
       const source=await readRows(uri,null);
       const candidates=candidateRows(source.rows);
       source.candidateRevision=hash(candidates.map(r=>[r.source_key,r.content_hash,hash(r.body)]));
       if(sourceRevision&&await sourceRevision(uri)===revision)await rememberScope(uri,revision,source.candidateRevision);
+      if(revision==null){cached=await samplingCheckpoints.read(key,identity(source.candidateRevision));if(cached.payload)return cached.payload;}
       const recall=await semanticRecall.recall({rows:candidates,schema:frozen.schema,allowCompute,signal});
-      return {source,selected:selectSemanticTrainingSamples(candidates,recall,count)};
+      const selected=selectSemanticTrainingSamples(candidates,recall,count);
+      currentSemantic=await semanticIdentity();
+      const stableSource=!sourceRevision||await sourceRevision(uri)===revision;
+      const stableRecall=currentSemantic&&recall.indexRevision===currentSemantic.index&&recall.uieIdentity===currentSemantic.extractor&&recall.embeddingIdentity===currentSemantic.embedding&&recall.policyIdentity===currentSemantic.policy&&recall.threshold===currentSemantic.threshold;
+      if(stableSource&&stableRecall&&assessAnnotationCandidates(selected.samples,{schema:frozen.schema,recall}).ready){
+        signal?.throwIfAborted();
+        if(await samplingCheckpoints.save(key,identity(revision??source.candidateRevision),{source,selected}))selected.samplingCheckpoint={status:'saved',reason:cached?.reason||'missing'};
+      }
+      return {source,selected};
     }
     let source=inputFile==='kb://all'&&trainingScope==='all'?null:await readRows(inputFile);
     if(trainingScope==='all'){
@@ -318,7 +340,7 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
         await save(path.join(runDir,'validation-errors.json'),{errors:progress.errors,skipped:progress.skipped});
         await update(run,{labeled:labeled.length,skipped:progress.skipped.length,processed:labeled.length+progress.skipped.length,validationFailures:progress.errors.length,retryRequests:run.retryRequests||0,positive:labeled.filter(s=>s.label==='include').length,negative:labeled.filter(s=>s.label==='exclude').length,review:labeled.filter(s=>s.label==='review').length,trainingReadiness:assessTrainingLabels(labeled,run.requestedSamples,{experiment})});
       };
-      await update(run,{status:'labeling',message:'按固定样本继续标注；格式或接口临时异常重试一次，仍失败跳过',sourceRows:source.total,sampled:selected.samples.length,...(!savedSelection?{scannedRows:source.scannedRows??source.rows.length,poolRows:source.rows.length,scopeCandidates:selected.scope_candidates,backgroundCandidates:selected.background_candidates,sampling:selected.sampling||null}:{})});
+      await update(run,{status:'labeling',message:'按固定样本继续标注；格式或接口临时异常重试一次，仍失败跳过',sourceRows:source.total,sampled:selected.samples.length,samplingCheckpoint:selected.samplingCheckpoint,...(!savedSelection?{scannedRows:source.scannedRows??source.rows.length,poolRows:source.poolRows??source.rows.length,scopeCandidates:selected.scope_candidates,backgroundCandidates:selected.background_candidates,sampling:selected.sampling||null}:{})});
       const makeBatch=(samples,legacyJoint=false)=>samples.map((s,i)=>{
         const options=evidenceOptions(s.model_body).map((o,j)=>({...o,id:legacyJoint?'D'+(j+1):o.id}));
         return {...s,id:String(i+1),sourceId:s.id,options};
@@ -579,7 +601,7 @@ export function createInsightSupervised(dataDir,{fetcher=fetch,credentials=class
       const frozen=await schemas.resolve(inputFile,role),{source,selected}=await selectTrainingRows(inputFile,role,sampleCount,frozen,options);
       const scannedRows=source.scannedRows??source.rows.length;
       const annotationReadiness=assessAnnotationCandidates(selected.samples,{schema:frozen.schema,recall:selected.semanticRecall,experiment});
-      return {inputFile,role,readOnly:!options.allowCompute,paidRequests:options.allowCompute?selected.semanticRecall?.usage?.requests||0:0,semanticRecall:selected.semanticRecall,annotationSchema:{id:frozen.id,sha256:frozen.sha256},sourceRows:source.total,scopeRevision:source.candidateRevision,scannedRows,poolRows:source.rows.length,scopeCandidates:selected.scope_candidates,sampled:selected.samples.length,sampling:selected.sampling||null,annotationReadiness,canStart:annotationReadiness.ready,warnings:[...(selected.sampling?.warnings||[]),...(scannedRows<source.total?['本次读取预算未覆盖全部岗位，请勿将候选数当作全库数量']:[])]};
+      return {inputFile,role,readOnly:!options.allowCompute,paidRequests:options.allowCompute?selected.semanticRecall?.usage?.requests||0:0,semanticRecall:selected.semanticRecall,samplingCheckpoint:selected.samplingCheckpoint,annotationSchema:{id:frozen.id,sha256:frozen.sha256},sourceRows:source.total,scopeRevision:source.candidateRevision,scannedRows,poolRows:source.poolRows??source.rows.length,scopeCandidates:selected.scope_candidates,sampled:selected.samples.length,sampling:selected.sampling||null,annotationReadiness,canStart:annotationReadiness.ready,warnings:[...(selected.sampling?.warnings||[]),...(scannedRows<source.total?['本次读取预算未覆盖全部岗位，请勿将候选数当作全库数量']:[])]};
     },
     async prepareSampling(inputFile,role,sampleCount=CLASSIFIER_SAMPLE_COUNT,options={}){
       if(options.confirmed!==true)throw Error('请先确认UIE技能职责与向量准备');
