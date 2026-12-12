@@ -38,7 +38,7 @@ test('one formatting repair is bounded and both model calls are metered',async()
 test('composition receives requested targets separately from a shared classified cohort',async()=>{
  let context;
  const rows=[{...evidence[0],requested_role:'用户称呼甲',role:'共同统计方向',provenance:{generation:'same'}},{...evidence[1],requested_role:'用户称呼乙',role:'共同统计方向',provenance:{generation:'same'}}];
- await composeConsultationAnswer({message:'两个称呼的关系',plan,evidence:rows,env:{JOB_ASSISTANT_PROVIDER:'deepseek',JOB_ASSISTANT_MODEL:'test',JOB_ASSISTANT_API_KEY:'test'},requests:[],fetcher:async(_url,args)=>{context=JSON.parse(JSON.parse(args.body).messages[1].content);return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({blocks:[{type:'text',text:'共同统计方向不证明概念完全相同。',refs:['q1','q2']}]})}}],usage:{prompt_tokens:1,completion_tokens:1}});}});
+ await composeConsultationAnswer({message:'两个称呼的关系',plan:{...plan,queries:rows,background:[]},evidence:rows,env:{JOB_ASSISTANT_PROVIDER:'deepseek',JOB_ASSISTANT_MODEL:'test',JOB_ASSISTANT_API_KEY:'test'},requests:[],fetcher:async(_url,args)=>{context=JSON.parse(JSON.parse(args.body).messages[1].content);return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({blocks:[{type:'text',text:'共同统计方向不证明概念完全相同。',refs:['q1','q2']}]})}}],usage:{prompt_tokens:1,completion_tokens:1}});}});
  assert.deepEqual(context.query_scopes.map(s=>[s.requested_role,s.classified_role,s.generation]),[['用户称呼甲','共同统计方向','same'],['用户称呼乙','共同统计方向','same']]);
 });
 

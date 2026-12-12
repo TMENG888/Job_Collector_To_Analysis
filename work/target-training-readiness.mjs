@@ -3,6 +3,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {writeJsonAtomic} from './collector_storage.mjs';
+import {uniqueRoleName} from './role-name-identity.mjs';
 
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const read=async file=>{try{return JSON.parse(await fs.readFile(file,'utf8'));}catch(e){if(e.code==='ENOENT')return null;throw e;}};
@@ -42,9 +43,18 @@ export async function collectionSourceHistory(database,{taskDirectory,includeArc
 // accumulated, deduplicated JD evidence; no title/keyword hit counts as positive.
 export function createTargetTrainingReadiness({directory,history,countSources,service,modelFactory,now=Date.now}){
   const pending=new Map(),savedPending=new Map();
+  async function savedRoleName(role){
+    const names=await fs.readdir(directory).catch(e=>{if(e.code==='ENOENT')return [];throw e;});
+    const evaluated=[];
+    for(const name of names.filter(n=>/^[a-f0-9]{64}$/.test(n))){
+      const prior=await read(path.join(directory,name,'latest.json')).catch(()=>null);
+      if(prior?.role&&prior.versions?.schema)evaluated.push(prior.role);
+    }
+    return uniqueRoleName(role,evaluated);
+  }
   async function readSaved(role){
     if(typeof role!=='string'||!role.trim()||role.length>100)throw Error('无效目标岗位');
-    role=role.trim();if(savedPending.has(role))return savedPending.get(role);
+    role=await savedRoleName(role.trim());if(savedPending.has(role))return savedPending.get(role);
     const op=(async()=>{
       const prior=await read(path.join(directory,hash(role),'latest.json'));
       const schema=(await service.schemas.status('kb://all',role)).approved;

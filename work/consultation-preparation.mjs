@@ -1,3 +1,4 @@
+import {roleNameKey} from './role-name-identity.mjs';
 import {matchingRoleTraining,matchingRolePreparation,trainingLinkState} from './role-preparation-links.mjs';
 import {scopeQueryIdentity} from './consultation-scope-choice.mjs';
 import {sumPreparationUsage,trainingPreparationUsage,preparationUsage} from './preparation-usage.mjs';
@@ -119,6 +120,7 @@ export function createConsultationPreparation({directory,repository,store,collec
     // Never rewrite an authorized operation or redirect its side effects.
     if(w.trainingJobId||w.collectionTaskId&&!w.collectionDone||w.semanticRunId||w.uncertain||w.confirmedAt&&!(w.status==='paused'&&(w.pauseReason==='candidate_probe'||w.stage==='candidate_evaluation')))return false;
     const found=await lookup(w.role);w.preparationIdentity=found.identity;
+    if(found.identity?.role&&roleNameKey(found.identity.role)===roleNameKey(w.role)&&found.identity.role!==w.role){w.requestedRole??=w.role;w.role=found.identity.role;}
     if(found.training||found.preparation&&found.preparation.id!==w.id){
       if(found.preparation?.id!==w.id)w.linkedPreparationId=found.preparation?.id;
       if(found.training&&!w.linkedPreparationId){w.externalTraining=true;w.trainingJobId=found.training.id;}
@@ -135,7 +137,7 @@ export function createConsultationPreparation({directory,repository,store,collec
     return false;
   }
   async function propose({conversationId,taskId,role,queries,readiness}){
-    const existing=(await all()).find(w=>w.conversationId===conversationId&&w.taskId===taskId&&w.role===role);
+    const existing=(await all()).find(w=>w.conversationId===conversationId&&w.taskId===taskId&&roleNameKey(w.role)===roleNameKey(role));
     if(existing){if(!await associate(existing))await upgradePending(existing);return preparationCard(existing);}
     if(readiness.status==='scope_confirmation'){
       const choice=readiness.selection,options=await store.roleOptions();

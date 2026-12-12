@@ -136,6 +136,7 @@ test('resuming a partial task revalidates completed subquestion publication inst
  const f=await fixture();f.ready.add('测试开发');const base=f.options.store.query;
  f.options.store.query=async(p,pub)=>{if(p.queries[0].metric==='tasks')throw Error('temporary');return base(p,pub);};
  const p=plan(q('测试开发'));p.queries.push({...q('测试开发','tasks'),id:'q2'});
+ p.answer_goals=[{id:'g1',kind:'fact',question:'薪资',query_ids:['q1']},{id:'g2',kind:'overview',question:'职责',query_ids:['q2']}];
  const a=await f.agent.run({message:'薪资和职责'},{route:'career',plan:p});assert.equal(a.user_task.status,'partial');
  f.setRevision('2');f.options.store.query=base;const state=(await f.repository.read(a.conversationId)).state;
  const b=await f.agent.run({conversationId:a.conversationId,message:'继续'},consultationResumeIntent('继续',state,a.user_task.id));

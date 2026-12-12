@@ -1,3 +1,5 @@
+import {reviewConsultationGoals} from './consultation-goal-review.mjs';
+import {answerGoalReadiness,goalGapBlocks} from './consultation-answer-goals.mjs';
 import {applyKeywordView,presentationEvidence} from './insight-keyword-presentation.mjs';
 import {answerFailureBlock} from './answer-number-guard.mjs';
 import {applyConfirmedScope} from './consultation-scope-choice.mjs';
@@ -22,7 +24,7 @@ import {selectConsultationRoles,applyRoleSelections} from './consultation-role-s
 
 const subplan=(plan,queries)=>({...plan,role:queries[0]?.role||plan.role,queries,followup:false,background:[]});
 const actionState=(record,id)=>[...(record.state.actions||[]),...(record.state.workspace?.actions||[])].find(a=>a.id===id);
-export function createTaskQueryAgent({repository,store,workspace,collection,database,preparation=null,interviewStore=null,getModel=async()=>({}),fetcher=fetch,selectRoles=selectConsultationRoles,graph=runInsightGraph,now=Date.now}){
+export function createTaskQueryAgent({repository,store,workspace,collection,database,preparation=null,interviewStore=null,getModel=async()=>({}),fetcher=fetch,selectRoles=selectConsultationRoles,reviewGoals=reviewConsultationGoals,graph=runInsightGraph,now=Date.now}){
   const services={store,workspace,collection,preparation,interviewStore};
   async function explain(plan,evidence,signal,requests,message,budget){
     const env=await getModel();
@@ -37,7 +39,7 @@ export function createTaskQueryAgent({repository,store,workspace,collection,data
   async function run(body,semantic,{signal,emit=()=>{},preparationEvent=null,preparationTask=null,budget}={}){
     const capabilityTrace=[];
     const gate=createNodeServiceGate({
-      orchestrator:[],validate_plan:[],confirm_scope:['preparation.decide'],select_roles:['store.roleOptions','roles.select'],
+      orchestrator:[],validate_plan:[],confirm_scope:['preparation.decide'],select_roles:['store.roleOptions','roles.select','goals.review'],
       check_readiness:['store.readiness'],check_related_tasks:['collection.read','workspace.status'],
       query_metrics:['store.query','interviewStore.search'],query_catalog:['store.queryCatalog'],
       prepare_gap:['preparation.propose','workspace.status','workspace.prepare','collection.prepare','training.candidates'],
@@ -72,7 +74,7 @@ export function createTaskQueryAgent({repository,store,workspace,collection,data
       let plan=resuming?pending.plan:semantic?.plan;
       if(!plan||['collection','clarify'].includes(semantic?.route))return null;
       const linked=semantic?.task_link?.task_id&&record?.state.userTasks?.tasks[semantic.task_link.task_id];
-      plan=validateQueryPlan(plan,{previous:linked?.consultation?.plan||record?.state.insightPlan});
+      plan=validateQueryPlan(plan,{previous:linked?.consultation?.plan||record?.state.insightPlan,dependencyQueries:resuming?(pending.originalPlan?.queries||[]):[]});
       record??={id,title:redactPersonalInfo(String(body.message)).slice(0,30),created:now(),updated:now(),state:{history:[],filters:{},recent:[],compared:[]},turns:[]};
       applyContextUpdate(record.state,semantic);
       let userRun,taskId,relatedActions=[],roleSelections=[];
@@ -86,6 +88,10 @@ export function createTaskQueryAgent({repository,store,workspace,collection,data
       let backgroundBlocks=resuming?pending.backgroundBlocks:null;
       const preparationActions=new Map();
       async function select(p){
+        if(!resuming&&p.queries.some(q=>['skills','tasks'].includes(q.metric))){
+          p=await gate.invoke('goals.review',()=>reviewGoals({message:redactPersonalInfo(body.message),plan:p,getModel,fetcher,signal,requests,budget}));
+          plan=p;
+        }
         if(p.queries.some(q=>q.metric!=='interviews')){
           try{
             const options=await store.roleOptions();
@@ -254,19 +260,20 @@ export function createTaskQueryAgent({repository,store,workspace,collection,data
             signal?.throwIfAborted();const fallback=catalogResponse(plan,evidence);fallback.result.answer_style='verified-catalog-fallback';fallback.result.composition_error=String(error.message).slice(0,160);return fallback;
           }
         }
-        const all=[...completed,...evidence];await gate.handoff('prepare_gap','查询结果存在的缺口由数据准备节点核对，保留原咨询范围',prepareGaps);
+        const answerPlan=resuming?{...(pending.originalPlan||plan),queries:[...new Map([...(pending.originalPlan?.queries||[]),...plan.queries].map(q=>[q.id,q])).values()]}:plan;
+        const all=presentationEvidence([...completed,...evidence],answerPlan),goalState=answerGoalReadiness(answerPlan,all),visible=goalState.evidence;await gate.handoff('prepare_gap','查询结果存在的缺口由数据准备节点核对，保留原咨询范围',prepareGaps);
         if(resuming&&evidence.length)backgroundBlocks=null;
         const statusOnly=resuming&&!evidence.length&&pendingTasks.length>0;
-        if(!statusOnly&&(!preparation||all.length||!pendingTasks.length)&&(!backgroundBlocks||backgroundBlocks.some(b=>b.incomplete)))try{backgroundBlocks=await gate.handoff('compose_answer','基于已核验的查询证据组织回答',()=>gate.invoke('answer.compose',()=>explain(plan,all,signal,requests,resuming?pending.message:body.message,budget)));}catch(error){backgroundBlocks=[answerFailureBlock(error,all)];}
+        if(!statusOnly&&(!preparation||all.length||!pendingTasks.length)&&(!backgroundBlocks||backgroundBlocks.some(b=>b.incomplete)))try{backgroundBlocks=await gate.handoff('compose_answer','基于已核验的查询证据组织回答',()=>gate.invoke('answer.compose',()=>explain(answerPlan,all,signal,requests,resuming?pending.message:body.message,budget)));}catch(error){backgroundBlocks=[answerFailureBlock(error,all)];}
         backgroundBlocks??=[];
         const composed=backgroundBlocks.length>0&&backgroundBlocks.every(b=>b.answer_composed);
         let blocks;
         if(composed)blocks=backgroundBlocks.flatMap(b=>b.type==='selected_chart'?evidenceBlocks([all.find(e=>e.id===b.ref)]).filter(x=>x.type==='chart'):[b]);
         else{
-          const tables=metricTables(all),grouped=new Set(tables.flatMap(t=>t.refs));
-          blocks=[...checkedTableBlocks(tables),...all.filter(e=>!grouped.has(e.id)).flatMap(blocksFor),...backgroundBlocks];
+          const tables=metricTables(visible),grouped=new Set(tables.flatMap(t=>t.refs));
+          blocks=[...checkedTableBlocks(tables),...visible.filter(e=>!grouped.has(e.id)).flatMap(blocksFor),...backgroundBlocks,...goalGapBlocks(answerPlan,goalState)];
         }
-        blocks=attachSalaryRangeCharts(blocks,all);
+        blocks=attachSalaryRangeCharts(blocks,visible);
         const consented=roleSelections.filter(s=>s.scopeConsent&&all.some(e=>(e.requested_role||e.role)===s.target));
         if(consented.length)blocks.unshift({type:'text',text:consented.map(s=>`按你确认的「${s.role}」分类范围分析「${s.target}」；以下统计不代表原目标的全部岗位。`).join('\n')});
         if(statusOnly)blocks=[];
@@ -275,7 +282,7 @@ export function createTaskQueryAgent({repository,store,workspace,collection,data
         for(const q of pendingTasks){if(preparation&&q.status!=='failed'||pendingRoles.has(q.role))continue;pendingRoles.add(q.role);blocks.push({type:'text',incomplete:true,text:resuming?(q.status==='failed'||['preparing','preparation_failed'].includes(states.get(q.id)?.status)?gaps.find(g=>g.title===q.question)?.message:relatedStatuses.filter(s=>s.role===q.role).map(relatedStatusText).join('\n')||gaps.find(g=>g.title===q.question||g.title===q.role)?.message||`“${q.role}”尚未发布可查询数据，本轮未启动新任务。`):`${q.role}的数据暂未齐备：${q.status==='failed'?`查询暂未成功（${q.reason}）`:'需先准备对应数据或分类器'}。已有结果可以先作参考。`});}
         const insufficient=all.filter(e=>queryOutcome(e,e).status!=='completed'||preparationEvent&&e.metric!=='interviews'&&!e.statistics.count);
         const insufficientIds=new Set(insufficient.map(e=>e.id));
-        const coverage=[...all.map(e=>({id:e.id,role:e.role,question:e.question,status:insufficientIds.has(e.id)?'partial':'answered',...(insufficientIds.has(e.id)?{reason:'evidence_insufficient'}:{})})),...pendingTasks.map(({id,role,question,status,reason})=>({id,role,question,status,reason})),...plan.background.map((question,i)=>({id:'b'+(i+1),question,status:backgroundBlocks.some(b=>b.incomplete)?'failed':'answered'}))];
+        const coverage=[...all.map(e=>({id:e.id,role:e.role,question:e.question,status:goalState.blockedIds.has(e.id)||insufficientIds.has(e.id)?'partial':'answered',...(insufficientIds.has(e.id)?{reason:'evidence_insufficient'}:{})})),...pendingTasks.map(({id,role,question,status,reason})=>({id,role,question,status,reason})),...plan.background.map((question,i)=>({id:'b'+(i+1),question,status:backgroundBlocks.some(b=>b.incomplete)?'failed':'answered'}))];
         for(const q of plan.queries.filter(q=>insufficientIds.has(q.id)))if(!pendingTasks.some(t=>t.id===q.id))pendingTasks.push({...q,status:'blocked',reason:'evidence_insufficient',phase:'preparation',actionId:relatedActions.find(a=>a.role===q.role)?.actionId});
         if(pendingTasks.length)record.state.insightPending={taskId,plan:{...plan,queries:pendingTasks.map(({status,reason,actionId,phase,...q})=>q)},originalPlan:resuming?pending.originalPlan||plan:plan,completed:all,backgroundBlocks,tasks:pendingTasks,message:resuming?pending.message:redactPersonalInfo(body.message),at:now(),phase:pendingTasks[0].phase,actionId:pendingTasks[0].actionId};
         else if(insufficient.length){
@@ -289,7 +296,7 @@ export function createTaskQueryAgent({repository,store,workspace,collection,data
         return {blocks,evidence:all,result:{consultation_task_id:taskId,related_statuses:relatedStatuses,status:pendingTasks.length||insufficient.length||backgroundBlocks.some(b=>b.incomplete)?'partial':'ready',mode,answer_style:composed?'consultation-concise-v1':'verified-data-fallback',plan,coverage,gaps,action:actions[0],additionalActions:actions.slice(1),sources:all.flatMap(e=>e.interview?.sources||[])}};
       }
       const nodeTrace=[];
-      const handlers={validate_plan:p=>{plan=validateQueryPlan(p);if(plan.kind==='catalog')initializeTask();return plan;},select_roles:select,check_readiness:check,check_related_tasks:checkRelated,query_metrics:query,query_catalog:async p=>[await traceOperation('query_role_catalog',p.catalog,()=>store.queryCatalog(p.catalog),{runType:'tool'})],prepare_gap:()=>compose([]),compose_answer:s=>compose(s.evidence),validate_evidence:r=>{
+      const handlers={validate_plan:p=>{plan=validateQueryPlan(p,{dependencyQueries:resuming?(pending.originalPlan?.queries||[]):[]});if(plan.kind==='catalog')initializeTask();return plan;},select_roles:select,check_readiness:check,check_related_tasks:checkRelated,query_metrics:query,query_catalog:async p=>[await traceOperation('query_role_catalog',p.catalog,()=>store.queryCatalog(p.catalog),{runType:'tool'})],prepare_gap:()=>compose([]),compose_answer:s=>compose(s.evidence),validate_evidence:r=>{
         if(plan.kind==='catalog')return validateCatalogResponse(r,plan);
         const expected=new Set([...completed,...plan.queries].map(q=>q.id));
         for(const item of r.result.coverage)expected.delete(item.id);

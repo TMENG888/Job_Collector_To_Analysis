@@ -21,7 +21,17 @@ const usageText=(label,u)=>u?`${label}：输入 ${Number(u.input||0).toLocaleStr
 const usageTextFor=a=>[usageText('疑似数据评估',a.usage?.evaluation),usageText('标注与训练',a.usage?.training)].filter(Boolean).join('；');
 const canEdit=a=>!a.link?.shared&&a.status==='pending'&&a.confirmationStage!=='scope'&&!!a.config;
 const stageKey=a=>JSON.stringify([a.confirmationStage,a.config,!!a.link?.shared]);
+const sharedStatus=a=>a.status==='paused'?({awaiting_confirmation:'待确认继续训练',needs_validation:'待核验',needs_samples:'未达标',queued:'待启动'})[a.link?.trainingStatus]||'已暂停':names[a.status]||a.status;
+const sharedPool=a=>!a.pool||a.pool.stale||a.pool.compatible===false||a.pool.candidates==null||typeof a.pool.sufficient!=='boolean'?'疑似数据待核验':`疑似数据 ${Number(a.pool.candidates).toLocaleString('zh-CN')} 条 · ${a.pool.sufficient?'已达标':'未达标'}`;
+function sharedCardHtml(a){
+  return `<article class="assistant-collection-action assistant-preparation-card" data-preparation-card="${escape(a.id)}" data-revision="${a.revision}" data-status="${escape(a.status)}" data-shared-preparation="true" data-stage-key="${escape(stageKey(a))}" data-training-job-id="${escape(a.trainingJobId||'')}" data-training-artifact-id="${escape(a.trainingArtifactId||'')}" data-preparation-stage="${escape(a.stage||'')}">
+    <div class="assistant-collection-head"><h3 data-preparation-title>${escape(title(a))}</h3><span data-preparation-status>${escape(sharedStatus(a))}</span></div>
+    <p data-preparation-pool role="status" aria-live="polite">${escape(sharedPool(a))}</p><p data-preparation-progress></p>
+    <div class="assistant-collection-buttons"><button type="button" class="primary" data-preparation-training data-workspace-artifact="${escape(a.trainingArtifactId||'')}" ${a.trainingArtifactId?'':'hidden'}>查看训练任务</button><button type="button" class="secondary" data-preparation-action="recheck" ${['completed','cancelled','superseded'].includes(a.status)?'hidden':''}>刷新原任务状态</button><button type="button" class="ghost" data-preparation-action="cancel" ${['completed','cancelled','superseded'].includes(a.status)?'hidden':''}>取消本咨询关联</button></div>
+    <p data-preparation-error role="alert" hidden></p></article>`;
+}
 export function preparationCardHtml(a){
+  if(a.link?.shared)return sharedCardHtml(a);
   return `<article class="assistant-collection-action assistant-preparation-card" data-preparation-card="${escape(a.id)}" data-revision="${a.revision}" data-status="${escape(a.status)}" data-stage-key="${escape(stageKey(a))}">
     <div class="assistant-collection-head"><h3 data-preparation-title>${escape(title(a))}</h3><span data-preparation-status>${escape(names[a.status]||a.status)}</span></div>
     <div class="preparation-current"><p data-preparation-message role="status" aria-live="polite" aria-atomic="true">${escape(a.message)}</p><p data-preparation-progress></p></div>
@@ -56,6 +66,14 @@ export function updatePreparationCard(card,a){
   }
   card.dataset.revision=a.revision;card.dataset.status=a.status;
   const text=(selector,value)=>{const e=card.querySelector(selector);if(e&&e.textContent!==value)e.textContent=value;};
+  if(a.link?.shared){
+    card.dataset.sharedPreparation='true';
+    text('[data-preparation-title]',title(a));text('[data-preparation-status]',sharedStatus(a));text('[data-preparation-pool]',sharedPool(a));
+    text('[data-preparation-progress]',a.progress?`${a.progress.phase||'当前步骤'}：${a.progress.done??0}${a.progress.total?' / '+a.progress.total:''}`:'');
+    const task=card.querySelector('[data-preparation-training]');task.hidden=!a.trainingArtifactId;task.dataset.workspaceArtifact=a.trainingArtifactId||'';
+    for(const key of ['recheck','cancel'])card.querySelector(`[data-preparation-action="${key}"]`).hidden=['completed','cancelled','superseded'].includes(a.status);
+    return;
+  }
   text('[data-preparation-status]',names[a.status]||a.status);text('[data-preparation-message]',a.message||'');
   text('[data-preparation-title]',title(a));text('[data-preparation-pool]',poolText(a));card.querySelector('[data-preparation-pool]').hidden=!a.pool;
   const sources=card.querySelector('[data-preparation-sources]');sources.hidden=!a.pool?.sourceSummary?.keywords?.length;sources.innerHTML=sourceDetails(a);

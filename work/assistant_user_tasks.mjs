@@ -112,7 +112,9 @@ export function restoreConsultation(state,id){
  const pending=copy(c.pending),live=t.needs.filter(n=>n.kind==='query'&&n.status!=='superseded');
  // Recheck publication versions for previously answered subquestions too.
  // query() can reuse current evidence, but stale completed[] must not bypass it.
+ const goalPlan=pending.originalPlan||pending.plan;
  pending.plan.queries=live.map((n,i)=>({...copy(n.query),id:'q'+(i+1)}));
+ if(goalPlan.answer_goals)pending.plan.answer_goals=remapAnswerGoals([goalPlan],pending.plan.queries);
  pending.tasks=pending.plan.queries.flatMap(q=>{const old=(c.pending.tasks||[]).find(x=>queryIdentity(x)===queryIdentity(q));return old?[{...copy(old),...q}]:[];});
  pending.completed=[];pending.backgroundBlocks=null;
  pending.originalPlan=copy(pending.plan);
@@ -123,14 +125,29 @@ export function restoreConsultation(state,id){
 export function mergeConsultationPending(state,run){
  const t=state.userTasks.tasks[run.id],old=t.consultation?.pending,cur=state.insightPending;
  if(!old||old.taskId!==run.id||run.action==='resume')return;
- const live=new Set(t.needs.filter(n=>n.kind==='query'&&!['completed','superseded'].includes(n.status)).map(n=>n.key));
- const queries=[...(cur?.plan?.queries||[]),...(old.plan?.queries||[])].filter(q=>live.has(queryIdentity(q)));
+ const withGoals=!!(cur?.originalPlan?.answer_goals||cur?.plan?.answer_goals||old.originalPlan?.answer_goals||old.plan?.answer_goals);
+ const live=new Set(t.needs.filter(n=>n.kind==='query'&&n.status!=='superseded'&&(withGoals||n.status!=='completed')).map(n=>n.key));
+ const queries=[...((withGoals?cur?.originalPlan:cur?.plan)?.queries||cur?.plan?.queries||[]),...((withGoals?old.originalPlan:old.plan)?.queries||old.plan?.queries||[])].filter(q=>live.has(queryIdentity(q)));
  const unique=[...new Map(queries.map(q=>[queryIdentity(q),q])).values()];
  if(!unique.length)return;
  // Child query IDs are local to each request; re-key the saved union.
  const rows=unique.map((q,i)=>({...q,id:'q'+(i+1)}));
+ const goalPlans=[cur?.originalPlan||cur?.plan,old.originalPlan||old.plan].filter(Boolean);
+ const goals=goalPlans.some(p=>p.answer_goals)?{answer_goals:remapAnswerGoals(goalPlans,rows)}:{};
  const tasks=rows.map(q=>({...q,...Object.fromEntries(Object.entries([...(cur?.tasks||[]),...(old.tasks||[])].find(t=>queryIdentity(t)===queryIdentity(q))||{}).filter(([k])=>['status','reason','actionId','phase'].includes(k)))}));
- state.insightPending={...(cur||old),taskId:run.id,plan:{...(cur?.plan||old.plan),queries:rows,followup:false},tasks,completed:[],originalPlan:{...(cur?.plan||old.plan),queries:rows,followup:false},message:t.title};
+ state.insightPending={...(cur||old),taskId:run.id,plan:{...(cur?.plan||old.plan),queries:rows,followup:false,...goals},tasks,completed:[],originalPlan:{...(cur?.plan||old.plan),queries:rows,followup:false,...goals},message:t.title};
+}
+function remapAnswerGoals(plans,queries){
+ const byKey=new Map(queries.map(q=>[queryIdentity(q),q.id])),goals=[],seen=new Set();
+ for(const plan of plans)for(const goal of plan.answer_goals||[]){
+  const refs=goal.query_ids.map(id=>plan.queries.find(q=>q.id===id)).map(q=>q&&byKey.get(queryIdentity(q)));
+  if(refs.some(id=>!id))continue;
+  const key=JSON.stringify([goal.kind,goal.question,refs]);if(seen.has(key))continue;seen.add(key);
+  goals.push({...goal,id:'g'+(goals.length+1),query_ids:[...new Set(refs)]});
+ }
+ const uncovered=queries.filter(q=>!goals.some(g=>g.query_ids.includes(q.id)));
+ if(uncovered.length)goals.push({id:'g'+(goals.length+1),kind:'fact',question:'尚待完成的咨询',query_ids:uncovered.map(q=>q.id)});
+ return goals;
 }
 export function queryOutcome(q,e,status='answered'){
  const enough=e&&e.role===q.role&&queryIdentity(e)===queryIdentity(q)&&e.statistics&&Number.isFinite(e.statistics.count)&&e.statistics.count>=0&&
