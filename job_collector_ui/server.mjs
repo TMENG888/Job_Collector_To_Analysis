@@ -117,7 +117,7 @@ const classifierScope=async(inputFile,requestedRole='')=>{
   return {inputFile,role:requestedRole||defaultRole};
 };
 const handleInsightClassifier=createInsightSupervisedHandler(insightSupervised,classifierScope);
-const insightTrainingQueue=createInsightTrainingQueue({directory:path.join(dataDir,'insight_training_queue'),service:insightSupervised,isRetired:insightSupervised.isRetired,onQualified:role=>insightQueryStore.refresh(role)});
+const insightTrainingQueue=createInsightTrainingQueue({directory:path.join(dataDir,'insight_training_queue'),service:insightSupervised,isRetired:insightSupervised.isRetired,readAssessment:role=>targetTrainingReadiness.readSaved(role),onQualified:role=>insightQueryStore.refresh(role)});
 const collectionTrainingReadiness=createCollectionTrainingReadiness({directory:path.join(dataDir,'collection_training_readiness'),tasks:async()=>tasks,catalog:()=>knowledge.catalog({synchronize:false}),service:insightSupervised,queue:insightTrainingQueue,publication:role=>insightQueryStore.readiness({role},{schedule:false})});
 const handleCollectionReadiness=createCollectionTrainingReadinessHandler(collectionTrainingReadiness);
 const handleRoleDiscovery=createRoleDiscoveryHandler(createRoleDiscovery(dataDir));

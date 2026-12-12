@@ -3,25 +3,40 @@ import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {writeJsonAtomic} from './collector_storage.mjs';
 import {trainingKeywords,CLASSIFIER_SAMPLE_COUNT} from './insight-sampling.mjs';
+import {assessmentPatch,preparationStatuses} from './training-assessment-sync.mjs';
 
 const running=new Set(['drafting','retrieving','labeling','training','cancelling']);
-const finished=new Set(['completed','rejected','needs_samples','needs_validation','failed','cancelled','interrupted']);
+const finished=new Set(['completed','rejected','needs_samples','needs_validation','awaiting_confirmation','failed','cancelled','interrupted']);
 const read=async file=>{try{return JSON.parse(await fs.readFile(file,'utf8'));}catch(e){if(e.code==='ENOENT')return {version:1,jobs:[]};throw e;}};
 const clean=e=>String(e?.message||e).replace(/sk-[\w.-]+/g,'[密钥隐藏]').slice(0,500);
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const schemaRetryable=job=>!job.runId&&(job.failurePhase==='drafting'||/^DeepSeek返回非JSON/.test(job.message||''));
-const preparationRetryable=job=>!job.runId&&['needs_validation','needs_samples'].includes(job.status);
+const preparationRetryable=job=>!job.runId&&preparationStatuses.includes(job.status);
 const sumUsage=(a={},b={})=>({input:Number(a.input||0)+Number(b.input||0),output:Number(a.output||0)+Number(b.output||0),estimate:Number(a.estimate||0)+Number(b.estimate||0),unknown:Number(a.unknown||0)+Number(b.unknown||0)});
 
 // Collection creates durable work only. A separate confirmed start owns all
 // model calls; neither startup nor polling can start/retry a paid operation.
-export function createInsightTrainingQueue({directory,service,pollMs=1000,now=()=>new Date().toISOString(),isRetired=()=>false,onQualified=async()=>{}}){
+export function createInsightTrainingQueue({directory,service,pollMs=1000,now=()=>new Date().toISOString(),isRetired=()=>false,readAssessment=null,onQualified=async()=>{}}){
   const file=path.join(directory,'state.json'),preparationControllers=new Map();let state,init,serial=Promise.resolve(),active=null;
   const persist=async()=>{await fs.mkdir(directory,{recursive:true});await writeJsonAtomic(file,state);};
   const ready=()=>init??=(async()=>{state=await read(file);if(state.version!==1||!Array.isArray(state.jobs))throw Error('训练队列不可读取');let changed=false;for(const job of state.jobs)if(running.has(job.status)){job.status='interrupted';job.message='服务已重启，不自动付费续跑；已保存的训练记录可查看';job.updatedAt=now();changed=true;}if(changed)await persist();})();
   const mutate=fn=>{const op=serial.then(async()=>{await ready();const result=await fn();await persist();return structuredClone(result);});serial=op.catch(()=>{});return op;};
   const find=id=>{const job=state.jobs.find(j=>j.id===id);if(!job)throw Error('训练任务不存在');return job;};
   const update=(id,patch)=>mutate(()=>Object.assign(find(id),patch,{updatedAt:now()}));
+  async function synchronizeAssessments(){
+    if(!readAssessment)return;
+    const op=serial.then(async()=>{
+      await ready();let changed=false;
+      for(const job of state.jobs){
+        if(!preparationRetryable(job)||isRetired(job.role,job.createdAt)||job.inputFile!=='kb://all'||job.trainingScope!=='all')continue;
+        let assessment;try{assessment=await readAssessment(job.role);}catch{assessment=null;}
+        const patch=assessmentPatch(job,assessment);
+        if(patch){Object.assign(job,patch,{updatedAt:now()});changed=true;}
+      }
+      if(changed)await persist();
+    });
+    serial=op.catch(()=>{});await op;
+  }
   async function execute(id,resuming=false){
     const preparationController=new AbortController();preparationControllers.set(id,preparationController);
     try{
@@ -73,7 +88,7 @@ export function createInsightTrainingQueue({directory,service,pollMs=1000,now=()
     finally{preparationControllers.delete(id);active=null;}
   }
   return {
-    async list(){await serial;await ready();return {workflow:'keyword-training-v1',trainingScope:'all',autoCreate:true,autoExecute:false,resume:true,busy:!!active,jobs:await Promise.all(state.jobs.filter(job=>!isRetired(job.role,job.createdAt)).map(async job=>({...structuredClone(job),metrics:job.runId&&service.evaluationSummary?await service.evaluationSummary(job.runId):null}))),defaults:{sampleCount:CLASSIFIER_SAMPLE_COUNT,costLimit:false}};},
+    async list(){await synchronizeAssessments();await serial;await ready();return {workflow:'keyword-training-v1',trainingScope:'all',autoCreate:true,autoExecute:false,resume:true,busy:!!active,jobs:await Promise.all(state.jobs.filter(job=>!isRetired(job.role,job.createdAt)).map(async job=>({...structuredClone(job),metrics:job.runId&&service.evaluationSummary?await service.evaluationSummary(job.runId):null}))),defaults:{sampleCount:CLASSIFIER_SAMPLE_COUNT,costLimit:false}};},
     async usageRecords(ids){await serial;const saved=state||await read(file),wanted=new Set(ids);return structuredClone(saved.jobs.filter(j=>wanted.has(j.id)).map(j=>Object.fromEntries(['id','role','status','createdAt','schemaUsage','semanticUsage','labelUsage'].map(k=>[k,j[k]]))));},
     async enqueue({taskId,label,inputFile,role,rows,keywords='',trainingScope='all',readinessFingerprint=null}){
       if(!['all','dataset'].includes(trainingScope)||trainingScope==='dataset'&&!String(inputFile).startsWith('kb://task/'))throw Error('无效训练范围');
@@ -104,7 +119,7 @@ export function createInsightTrainingQueue({directory,service,pollMs=1000,now=()
         const retryPreparation=preparationRetryable(job);
         if(!retryPreparation&&(!['failed','interrupted','cancelled'].includes(job.status)||!job.runId&&!schemaRetryable(job))||isRetired(job.role,job.createdAt))throw Error('该训练任务不可继续');
         if((await service.status('')).busy)throw Error('已有规范、标注或训练任务运行中');
-        Object.assign(job,{status:job.runId?'labeling':retryPreparation?'retrieving':'drafting',cancelRequested:false,message:job.runId?'恢复原轮次及固定样本':retryPreparation?'重新核验当前索引和样本，复用已确认规范及累计费用':'重新生成标注规范，保留原任务与累计费用',updatedAt:now()});active=id;return job;
+        Object.assign(job,{status:job.runId?'labeling':retryPreparation?'retrieving':'drafting',savedAssessment:null,cancelRequested:false,message:job.runId?'恢复原轮次及固定样本':retryPreparation?'重新核验当前索引和样本，复用已确认规范及累计费用':'重新生成标注规范，保留原任务与累计费用',updatedAt:now()});active=id;return job;
       });
       if(job.status==='completed'){try{await onQualified(job.role);}catch(error){await update(id,{dataPreparationError:clean(error)});}return job;}
       void execute(id,!!job.runId);return job;

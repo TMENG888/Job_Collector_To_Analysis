@@ -24,11 +24,13 @@ export function trainingProgressText(artifact){
 }
 export function trainingPhase(artifact){
  const run=artifact?.run||artifact||{},status=artifact?.status||run.status;
+ if(status==='awaiting_confirmation')return 'awaiting_confirmation';
  if(['needs_validation','needs_samples'].includes(status))return run.schemaId||run.semanticRecall||run.annotationReadiness?'retrieving':'drafting';
  if(['failed','interrupted','cancelled'].includes(status))return run.failurePhase||(!run.runId?'drafting':'unknown');
  return status;
 }
 export function trainingResumeLabel(status){
+ if(status==='awaiting_confirmation')return '继续训练';
  if(['needs_validation','needs_samples'].includes(status))return '检查并继续';
  return ['failed','interrupted','cancelled','rejected'].includes(status)?'从断点继续':null;
 }

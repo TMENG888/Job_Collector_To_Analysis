@@ -14,8 +14,8 @@ const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>'
 const statusName={pending:'待确认',executing:'结果待核对',submitted:'已提交',expired:'已过期',preparing:'准备中',drafting:'生成规范',retrieving:'选取样本',labeling:'标注中',training:'训练中',matching:'匹配中',profiling:'解析画像',reviewing:'核验中',running:'分析中',queued:'排队中',completed:'已完成',failed:'失败',cancelled:'已取消',cancelling:'正在停止',paused:'已暂停',partial:'部分完成',needs_samples:'样本不足',interrupted:'已中断',rejected:'未通过验收',empty:'尚无报告',unavailable:'暂不可用'};
 Object.assign(statusName,{preparing_data:'准备查询数据',classifying:'岗位分类中',data_failed:'数据准备失败'});
 Object.assign(statusName,{pending_confirmation:'待确认',editing:'待调整',superseded:'已被新草稿替代',saved:'已保存'});
-Object.assign(statusName,{needs_validation:'等待数据准备'});
-const done=new Set(['completed','failed','data_failed','cancelled','interrupted','rejected','empty','unavailable','paused','partial','ready','needs_samples','needs_validation']);
+Object.assign(statusName,{needs_validation:'等待数据准备',awaiting_confirmation:'待确认继续训练'});
+const done=new Set(['completed','failed','data_failed','cancelled','interrupted','rejected','empty','unavailable','paused','partial','ready','needs_samples','needs_validation','awaiting_confirmation']);
 const usage=u=>u?`<p class="cw-usage">输入 ${Number(u.input||0).toLocaleString()} / 输出 ${Number(u.output||0).toLocaleString()} Token${u.estimate!=null?` · 估算 ¥${Number(u.estimate).toFixed(4)}（非账单）`:''}${u.unknown?' · 部分用量待核对':''}</p>`:'';
 export function evidenceGaps(turn){
   const r=turn.result;if(!r||r.mode==='workspace')return [];
@@ -196,7 +196,7 @@ export function installCareerWorkspace({request,getSession,sendPrompt,onReceipt}
     const stages=[['drafting','生成标注规范'],['retrieving','抽取训练样本'],['labeling','Qwen 标注'],['training','训练与评测'],['publication','准备岗位数据']];
     const index=['preparing_data','classifying','data_failed','completed'].includes(a.status)&&r.eligible?4:a.status==='rejected'?3:Math.max(-1,stages.findIndex(([key])=>key===phase));
     const time=value=>value&&Number.isFinite(Date.parse(value))?new Date(value).toLocaleString('zh-CN'):'—';
-    return `<section class="cw-training-detail" aria-label="训练任务详情"><ol class="cw-stage-list">${stages.map(([key,title],i)=>{const complete=i<index||i===4&&a.status==='completed'&&r.eligible;const current=i===index;return `<li data-stage="${key}" data-stage-state="${complete?'completed':current?a.status:'pending'}"><span class="cw-stage-dot" aria-hidden="true">${complete?'✓':i+1}</span><span>${title}</span><small>${complete?'已完成':current?(statusName[a.status]||a.status):'待执行'}</small></li>`;}).join('')}</ol><dl class="cw-detail-facts"><div><dt>候选数据</dt><dd>${Number(r.sourceRows||0).toLocaleString()} 条</dd></div><div><dt>计划标注</dt><dd>${Number(r.sampleCount||500)} 条</dd></div><div><dt>创建时间</dt><dd>${escape(time(r.createdAt))}</dd></div><div><dt>最近更新</dt><dd>${escape(time(r.updatedAt))}</dd></div></dl></section>`;
+    return `<section class="cw-training-detail" aria-label="训练任务详情"><ol class="cw-stage-list">${stages.map(([key,title],i)=>{const complete=a.status==='awaiting_confirmation'&&i<2||i<index||i===4&&a.status==='completed'&&r.eligible;const current=i===index;return `<li data-stage="${key}" data-stage-state="${complete?'completed':current?a.status:'pending'}"><span class="cw-stage-dot" aria-hidden="true">${complete?'✓':i+1}</span><span>${title}</span><small>${complete?'已完成':current?(statusName[a.status]||a.status):'待执行'}</small></li>`;}).join('')}</ol><dl class="cw-detail-facts"><div><dt>候选数据</dt><dd>${Number(r.sourceRows||0).toLocaleString()} 条</dd></div><div><dt>计划标注</dt><dd>${Number(r.sampleCount||500)} 条</dd></div><div><dt>创建时间</dt><dd>${escape(time(r.createdAt))}</dd></div><div><dt>最近更新</dt><dd>${escape(time(r.updatedAt))}</dd></div></dl></section>`;
   }
   function syncActions(){
     syncTrainingOwners();
@@ -236,7 +236,7 @@ export function installCareerWorkspace({request,getSession,sendPrompt,onReceipt}
     renderConfirmation();
   }
   function renderStatus(){
-    const list=status?.artifacts||[],active=list.filter(a=>!done.has(a.status)),waiting=list.filter(a=>['needs_validation','needs_samples'].includes(a.status));
+    const list=status?.artifacts||[],active=list.filter(a=>!done.has(a.status)),waiting=list.filter(a=>['needs_validation','needs_samples','awaiting_confirmation'].includes(a.status));
     strip.hidden=!list.length;const stripHtml=list.length?`<button type="button" data-workspace-status><span class="cw-status-dot ${active.length?'is-running':''}" aria-hidden="true"></span>${active.length?`${active.length} 个任务执行中`:waiting.length?`${waiting.length} 项任务待处理`:`${list.length} 项会话结果`}<span>查看</span></button>`:'';if(strip.dataset.rendered!==stripHtml){strip.innerHTML=stripHtml;strip.dataset.rendered=stripHtml;}
     $('#careerResultsCount').textContent=list.length||'';syncActions();
     if(selection?.type==='status'){

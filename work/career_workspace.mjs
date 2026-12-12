@@ -17,7 +17,7 @@ import {traceOperation} from './assistant_observability.mjs';
 import {explainProfileDiagnosis} from './profile_matching_diagnosis.mjs';
 
 const labels={analysis:'岗位洞察',training:'训练分类器',matching:'简历匹配',profile:'人才画像',quality:'数据质量',status:'会话任务',assessment:'核验岗位匹配度',resume_matching:'继续匹配',cancel_matching:'停止匹配',resume_training:'继续训练',cancel_training:'停止训练',classifiers:'分类器',delete_classifier:'删除分类器',discovery:'发现岗位方向',sources:'源数据明细'};
-const finished=new Set(['completed','failed','data_failed','cancelled','interrupted','rejected','paused','partial','ready','empty','unavailable','needs_samples','needs_validation']);
+const finished=new Set(['completed','failed','data_failed','cancelled','interrupted','rejected','paused','partial','ready','empty','unavailable','needs_samples','needs_validation','awaiting_confirmation']);
 export const workspaceTool={type:'function',function:{name:'career_workspace',description:'求职工作台：生成岗位洞察、训练分类器、查看质量或人才画像、重新匹配简历、查看长任务。分析复用同版本快照；训练和简历外发仅准备确认卡片，不直接启动。与只读问答不同，用户想生成报告或更新画像时使用。',parameters:{type:'object',properties:{operation:{type:'string',enum:Object.keys(labels)},role:{type:'string',maxLength:80}},required:['operation'],additionalProperties:false}}};
 
 // Only unambiguous commands bypass the model. Free-form requests can use the

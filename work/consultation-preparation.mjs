@@ -9,7 +9,7 @@ import {preparationBudget} from './preparation-budget.mjs';
 import {traceOperation} from './assistant_observability.mjs';
 
 const terminal=new Set(['completed','cancelled','superseded']);
-const errors=new Set(['failed','partial','paused','interrupted','cancelled','needs_samples','needs_validation','rejected']);
+const errors=new Set(['failed','partial','paused','interrupted','cancelled','needs_samples','needs_validation','awaiting_confirmation','rejected']);
 const canPrepareTraining=pool=>pool?.sufficient===true&&pool.requiresSemanticRecall!==true&&pool.annotationReadiness?.ready!==false&&pool.candidates>=143&&pool.usable>=500;
 const trainingPoolText=pool=>pool?.requiresSemanticRecall?'目标疑似数据量尚未完成评估，不能开始标注或训练。':`目标疑似候选 ${pool.candidates} 条、可用去重正文 ${pool.usable} 条；疑似候选不是已确认正例。`;
 const clean=e=>String(e?.message||e).replace(/(?:sk-|lsv2_)[\w.-]+/g,'[密钥隐藏]').slice(0,350);
@@ -17,6 +17,7 @@ const authorization=w=>({taskId:w.taskId,role:w.role,scope:w.scope,queryScope:w.
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const trainingAuthorization=w=>digest({scope:authorization(w),trainingKeywords:w.role});
 const collectionPause=w=>w.status==='paused'&&w.stage==='collection'&&!w.uncertain&&(w.pauseReason==='collection'||!w.pauseReason&&/^采集/.test(w.message||''));
+const trainingPause=w=>w.status==='paused'&&w.stage==='training'&&w.trainingJobId&&!w.uncertain&&(!w.pauseReason||w.pauseReason==='training');
 export function preparationCard(w){
   const pool=w.pool?structuredClone(w.pool):null;
   if(pool){delete pool.sources;if(pool.sourceSummary){delete pool.sourceSummary.taskIds;delete pool.sourceSummary.countError;}}
@@ -101,7 +102,7 @@ export function createConsultationPreparation({directory,repository,store,collec
       if(['cancelled','superseded'].includes(owner.status)){w.status='paused';w.confirmationStage=null;w.pauseReason='linked_owner_unavailable';w.message='原准备任务已停止，当前咨询未启动新的评估或训练。请重新查询岗位准备状态。';}
     }else if(w.linkedPreparationId){w.status='paused';w.pauseReason='linked_owner_unavailable';w.confirmationStage=null;w.message='原准备任务暂不可读取；未新建评估或训练。';}
     if(w.trainingJobId)job=(await training.list()).jobs.find(j=>j.id===w.trainingJobId);
-    if(savedProbe)w.pool=await savedProbe(w.role);
+    if(savedProbe){const {verifiedAt,...pool}=await savedProbe(w.role);w.pool=pool;}
     if(job){
       Object.assign(w,trainingLinkState(job,{assessment:w.pool}));w.trainingUsage=trainingPreparationUsage(job);w.link={...w.link,shared:true,trainingJobId:job.id,trainingStatus:job.status};
       const ready=await store.readiness({role:w.role},{schedule:false});
@@ -306,7 +307,7 @@ export function createConsultationPreparation({directory,repository,store,collec
     let w=await read(id);if(!w||terminal.has(w.status))return;
     if(w.linkedPreparationId||w.externalTraining){await synchronizeLink(w);return;}
     if(!w.confirmedAt)return;
-    await attachTraining(w);if(w.status==='pending'||w.status==='paused'&&!collectionPause(w))return;
+    await attachTraining(w);if(w.status==='pending'||w.status==='paused'&&!collectionPause(w)&&!trainingPause(w))return;
     if(w.status==='delivering'){
       const r=await repository.read(w.conversationId),entry=r.turns.find(e=>e.turn.preparation_event_id===w.eventId);
       if(entry){w.status='completed';w.answerTurnId=entry.turn.turnId;w.message='原问题已续答';await save(w);}else{w.uncertain=true;await pause(w,'续答请求中断，结果待核对；未自动重复调用模型');}return;
@@ -320,6 +321,18 @@ export function createConsultationPreparation({directory,repository,store,collec
         if(live.status==='classifier_missing')throw Error('已确认的分类器已不可用，请重新选择');
         if(live.status!=='ready'){if(live.status==='preparation_failed')throw Error(live.error||'分类数据发布失败');await store.refresh(w.scopeChoice.role);w.message='正在准备已确认范围的查询数据';await save(w);return;}
         w.status='ready';w.stage='answer';w.message=`已准备「${w.scopeChoice.role}」范围的数据，等待继续原问题`;await save(w);return;
+      }
+      if(trainingPause(w)){
+        const job=(await training.list()).jobs.find(j=>j.id===w.trainingJobId);
+        if(job?.savedAssessment){
+          const before=JSON.stringify([w.message,w.progress,w.pool]);
+          w.message=job.message;w.progress=job.progress;
+          if(savedProbe){const {verifiedAt,...pool}=await savedProbe(w.role);w.pool=pool;}
+          if(before!==JSON.stringify([w.message,w.progress,w.pool]))await save(w);
+        }
+        // Observe an already resumed job; never restart a failed paid request here.
+        if(!job||!['preparing','drafting','retrieving','labeling','training','preparing_data','classifying','completed'].includes(job.status))return;
+        w.status='training';w.pauseReason=null;w.message=job.message||'关联训练已恢复，正在核对进度';await save(w);
       }
       if(staged&&w.status==='checking'&&w.confirmationStage==='candidates'){
         w.stage='candidate_evaluation';w.message='正在评估疑似数据量；不会启动标注或训练';await save(w);
