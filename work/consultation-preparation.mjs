@@ -88,7 +88,8 @@ export function createConsultationPreparation({directory,repository,store,collec
     const rows=await all(),jobs=(await training.list()).jobs||[];
     const job=jobs.filter(j=>matchingRoleTraining(j,identity)).sort((a,b)=>String(b.updatedAt||b.createdAt).localeCompare(String(a.updatedAt||a.createdAt)))[0];
     const owner=job?rows.find(w=>w.trainingJobId===job.id&&!w.linkedPreparationId&&!w.externalTraining&&!terminal.has(w.status)):rows.filter(w=>matchingRolePreparation(w,identity)).sort((a,b)=>Number(!!b.confirmedAt)-Number(!!a.confirmedAt)||a.createdAt-b.createdAt)[0];
-    return {role,identity,assessment,preparation:owner?{id:owner.id,conversationId:owner.conversationId,taskId:owner.taskId,status:owner.status,stage:owner.stage,revision:owner.revision}:null,training:job?{id:job.id,status:job.status,progress:job.progress||null,message:job.message,runId:job.runId||null}:null};
+    const recoverable=roleNameKey(identity?.role)===roleNameKey(role)&&!!(job||owner||assessment.compatible&&canPrepareTraining(assessment));
+    return {role,identity,assessment,recoverable,preparation:owner?{id:owner.id,conversationId:owner.conversationId,taskId:owner.taskId,status:owner.status,stage:owner.stage,revision:owner.revision}:null,training:job?{id:job.id,status:job.status,progress:job.progress||null,message:job.message,runId:job.runId||null}:null};
   }
   async function synchronizeLink(w){
     if(!w.linkedPreparationId&&!w.externalTraining)return false;
@@ -145,10 +146,13 @@ export function createConsultationPreparation({directory,repository,store,collec
       const w={id:randomUUID(),conversationId,taskId,role,queries:structuredClone(queries),scopeQueryIdentity:scopeQueryIdentity(queries),scopeChoice:{role_id:choice.role_id,role:choice.role,reason:choice.reason},status:'pending',stage:'scope_confirmation',confirmationStage:'scope',maxCost:null,scope:{inputFile:'kb://all'},steps:['说明已有分类器的实际范围','由用户选择参考范围或保留原目标','保留原问题及其他独立需求'],createdAt:now(),revision:0,message:`当前没有可直接覆盖「${role}」的分类器。已有「${choice.role}」可供参考：${choice.reason} 是否按这个范围继续分析？也可保留「${role}」准备专用分类器。`};
       await save(w);return preparationCard(w);
     }
-    if(savedProbe&&readiness.status==='classifier_missing'){
+    if(savedProbe&&['classifier_missing','preparation_existing'].includes(readiness.status)){
       const w={id:randomUUID(),conversationId,taskId,role,queries:structuredClone(queries),status:'pending',stage:'confirmation',maxCost:null,createdAt:now(),revision:0,scope:{inputFile:'kb://all',sampleCount:500,semanticSampleCount:200},steps:['检查并关联原岗位准备任务','读取已有评估、训练及发布状态','保留本咨询的查询条件']};
       if(await associate(w))return preparationCard(w);
     }
+    // Selection uncertainty permits linking verified existing work only.
+    // Never turn this recovery path into a new evaluation or collection.
+    if(readiness.status==='preparation_existing')throw Error('原准备记录已变化，请刷新后重试；未新建评估或训练');
     const preflight=readiness.status==='classifier_missing'?(staged?await readSources(role):await pool(role)):null,needsCollection=readiness.status==='data_missing'||readiness.status==='classifier_missing'&&(staged?preflight.needsCollection===true:!canPrepareTraining(preflight));
     const w={id:randomUUID(),conversationId,taskId,role,queries:structuredClone(queries),status:'pending',stage:'confirmation',maxCost:null,createdAt:now(),revision:0,
       scope:{inputFile:'kb://all',sampleCount:500,semanticSampleCount:200,trainingSource:'复用本机全岗位库，以确认的目标方向筛选；候选不等于目标岗位'},
@@ -466,6 +470,23 @@ export function createConsultationPreparation({directory,repository,store,collec
   async function tick(){if(scanning)return;scanning=true;try{for(const w of await all())await tickOne(w.id);await deliverReady();}finally{scanning=false;}}
   async function status(conversationId){
     let rows=(await all()).filter(w=>w.conversationId===conversationId);
+    // Older failed turns can have no card at all. Recover only their actual
+    // pending task and saved selector outcome, without rerunning a model.
+    const record=await repository.read(conversationId),pending=record?.state.insightPending;
+    if(savedProbe&&pending?.taskId){
+      const turn=[...(record.turns||[])].reverse().find(row=>row.turn?.result?.consultation_task_id===pending.taskId)?.turn;
+      for(const selection of turn?.result?.role_selections||[]){
+        if(!['failed','uncertain'].includes(selection.status)||rows.some(w=>w.taskId===pending.taskId&&roleNameKey(w.role)===roleNameKey(selection.target)))continue;
+        const queries=pending.plan.queries.filter(q=>(q.requested_role||q.role)===selection.target);
+        if(!queries.length||!(await lookup(selection.target)).recoverable)continue;
+        await exclusive('role:'+selection.target,()=>exclusive('task:'+pending.taskId,async()=>{
+          const current=await repository.read(conversationId);
+          if(current?.state.insightPending?.taskId!==pending.taskId||JSON.stringify(current.state.insightPending.plan)!==JSON.stringify(pending.plan))return;
+          await propose({conversationId,taskId:pending.taskId,role:selection.target,queries,readiness:{status:'preparation_existing',selection}});
+        }));
+      }
+      rows=(await all()).filter(w=>w.conversationId===conversationId);
+    }
     if(savedProbe)for(const row of rows)if(!terminal.has(row.status)&&await validTask(row))await exclusive('task:'+row.taskId,async()=>associate(await read(row.id)));
     if(staged)for(const row of (await all()).filter(w=>w.conversationId===conversationId&&!w.linkedPreparationId&&!w.externalTraining))if((needsSourceSummary(row)||row.workflowVersion!==3&&['pending','awaiting_training'].includes(row.status))&&await validTask(row))await exclusive('task:'+row.taskId,async()=>upgradePending(await read(row.id)));
     rows=(await all()).filter(w=>w.conversationId===conversationId);

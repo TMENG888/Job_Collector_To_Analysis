@@ -40,7 +40,7 @@ export function createTaskQueryAgent({repository,store,workspace,collection,data
     const capabilityTrace=[];
     const gate=createNodeServiceGate({
       orchestrator:[],validate_plan:[],confirm_scope:['preparation.decide'],select_roles:['store.roleOptions','roles.select','goals.review'],
-      check_readiness:['store.readiness'],check_related_tasks:['collection.read','workspace.status'],
+      check_readiness:['store.readiness','preparation.lookup'],check_related_tasks:['collection.read','workspace.status'],
       query_metrics:['store.query','interviewStore.search'],query_catalog:['store.queryCatalog'],
       prepare_gap:['preparation.propose','workspace.status','workspace.prepare','collection.prepare','training.candidates'],
       compose_answer:['answer.compose'],validate_evidence:[],
@@ -126,12 +126,22 @@ export function createTaskQueryAgent({repository,store,workspace,collection,data
       async function check(p){
         // Custom graph adapters must not bypass classifier selection either.
         if(!userRun){p=await gate.run('select_roles',()=>select(p));}
-        const cached=new Map();
+        const cached=new Map(),knownPreparation=new Map();
         for(const q of p.queries){
           if(q.metric==='interviews'){states.set(q.id,{status:interviewStore?'ready':'failed',error:interviewStore?null:'面经库未连接'});continue;}
           const selection=roleSelections.find(s=>s.target===(q.requested_role||q.role));
           if(selection?.status==='needs_confirmation'){states.set(q.id,{status:'scope_confirmation',selection});continue;}
-          if(['failed','uncertain'].includes(selection?.status)){states.set(q.id,{status:'failed',error:selection.reason,code:'classifier_selection_'+selection.status});continue;}
+          if(['failed','uncertain'].includes(selection?.status)){
+            const target=q.requested_role||q.role;
+            if(preparation?.lookup&&!knownPreparation.has(target)){
+              try{
+                const found=await traceOperation('lookup_existing_preparation',{role:target,taskId},()=>preparation.lookup(target),{runType:'tool'});
+                knownPreparation.set(target,found);
+                statusTrace.push({tool:'lookup_existing_preparation',origin:'consultation',status:'ready',parameters:{role:target},result:{recoverable:found.recoverable,training:found.training,preparation:found.preparation},checkedAt:now()});
+              }catch(error){signal?.throwIfAborted();knownPreparation.set(target,null);statusTrace.push({tool:'lookup_existing_preparation',origin:'consultation',status:'failed',parameters:{role:target},message:String(error.message).slice(0,180),checkedAt:now()});}
+            }
+            states.set(q.id,knownPreparation.get(target)?.recoverable?{status:'preparation_existing',selection}:{status:'failed',error:selection.reason,code:'classifier_selection_'+selection.status});continue;
+          }
           if(selection?.status==='unmatched'){states.set(q.id,{status:'classifier_missing',selection});continue;}
           if(!cached.has(q.role))try{cached.set(q.role,await traceOperation('query_role_readiness',{role:q.role,taskId},()=>store.readiness(subplan(p,[q]),{schedule:false}),{runType:'tool'}));}catch(e){cached.set(q.role,{status:'failed',error:String(e.message).slice(0,250)});}
           states.set(q.id,cached.get(q.role));
