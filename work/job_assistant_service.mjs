@@ -11,6 +11,7 @@ import {createCollectionControl} from './job_assistant_collection.mjs';
 import {zhaopinCities} from './collection_cities.mjs';
 import {knowledgeDatabasePath} from './knowledge_storage.mjs';
 import {createInterviewKnowledgeStore} from './job_assistant_interviews.mjs';
+import {startInterviewIndexWatchdog} from './interview-index-worker.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const port=Number(process.env.JOB_ASSISTANT_PORT||8791);
 const dataDir=process.env.JOB_UI_DATA_DIR?path.resolve(process.env.JOB_UI_DATA_DIR):path.join(root,'ui_data');
@@ -29,6 +30,6 @@ const server=http.createServer(async(req,res)=>{
   try{const pathname=new URL(req.url,`http://127.0.0.1:${port}`).pathname;if(await handleKnowledge(req,res,pathname)||await handle(req,res,pathname))return;res.writeHead(404);res.end();}
   catch{res.writeHead(500);res.end('服务暂不可用');}
 });
-server.listen(port,'127.0.0.1',()=>console.log(`求职助手多会话服务：http://127.0.0.1:${port}（历史本机加密保存，简历原文仅存内存）`));
+server.listen(port,'127.0.0.1',()=>{startInterviewIndexWatchdog(dataDir);console.log(`求职助手多会话服务：http://127.0.0.1:${port}（历史本机加密保存，简历原文仅存内存）`);});
 server.on('error',error=>{console.error(error.code==='EADDRINUSE'?'助手端口已被占用':error.message);process.exitCode=1;});
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>server.close(()=>process.exit(0)));

@@ -7,8 +7,9 @@ import {coverageRankedJobs} from './resume-coverage.js?v=20261124-keywords';
 import {profileConfirmationHtml} from './profile-confirmation.js?v=20261126-confirm';
 import {trainingArtifactForAction,trainingJobId,trainingOnlyTurn,isTrainingAction,trainingProgressText,trainingPhase,trainingResumeLabel} from './workspace-training-card.js?v=20261211-training-recovery';
 import {foldAssistantProcess} from './assistant-live-run.js?v=20261211-visible-task-cards';
-import {mountJobSourceBrowser} from './job-source-browser.js?v=20261204-source-panel';
+import {mountJobSourceBrowser} from './job-source-browser.js?v=20261209-interview-citations';
 import {mountCollectionReadiness} from './collection-readiness.js?v=20261204-readiness';
+import {mountProfilePanel} from './profile-panel.js?v=20261210-profile-delete';
 
 const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const statusName={pending:'待确认',executing:'结果待核对',submitted:'已提交',expired:'已过期',preparing:'准备中',drafting:'生成规范',retrieving:'选取样本',labeling:'标注中',training:'训练中',matching:'匹配中',profiling:'解析画像',reviewing:'核验中',running:'分析中',queued:'排队中',completed:'已完成',failed:'失败',cancelled:'已取消',cancelling:'正在停止',paused:'已暂停',partial:'部分完成',needs_samples:'样本不足',interrupted:'已中断',rejected:'未通过验收',empty:'尚无报告',unavailable:'暂不可用'};
@@ -28,6 +29,9 @@ export function evidenceGaps(turn){
 
 export function workspaceResultHtml(result){
   if(!result)return '';
+  // Historical replies may contain an empty status card duplicating a training action.
+  const trainingRoles=[result.action,...(result.additionalActions||[])].filter(a=>a?.operation==='training').map(a=>a.role);
+  if(trainingRoles.length&&result.gaps?.length)result={...result,gaps:result.gaps.filter(g=>!(g.code==='classifier_missing'&&!g.message&&!g.options?.length&&trainingRoles.some(role=>g.title===`${role} · 待准备训练`)))};
   if(result.action?.operation==='consultation_preparation')return (result.additionalActions||[]).filter(a=>a.operation!=='consultation_preparation').map(action=>workspaceResultHtml({mode:'workspace',action})).join('');
   if(result.additionalActions?.length)return workspaceResultHtml({...result,additionalActions:[]})+result.additionalActions.filter(a=>a.operation).map(action=>workspaceResultHtml({mode:'workspace',action})).join('');
   const action=result.action?.operation?result.action:null;
@@ -37,10 +41,11 @@ export function workspaceResultHtml(result){
     ${result.artifact?`<button type="button" class="cw-result-link" data-workspace-artifact="${escape(result.artifact.id)}"><span>${escape(result.artifact.title)}</span><span>查看结果 ↗</span></button>`:''}${['discovery','sources','readiness'].includes(result.open)?`<button type="button" class="cw-result-link" data-workspace-utility="${escape(result.open)}">${result.open==='readiness'?'查看待核实数据':result.open==='discovery'?'查看岗位方向':'查看数据明细'} ↗</button>`:''}`;
 }
 
-export function installCareerWorkspace({request,getSession,sendPrompt,onReceipt}){
+export function installCareerWorkspace({request,getSession,sendPrompt,onReceipt,onSession=()=>{}}){
   const $=s=>document.querySelector(s),panel=$('#careerResultPanel'),body=$('#careerResultBody'),strip=$('#careerTaskStrip');
   let session='',generation=0,status=null,polling=false,selection=null,dispose=null,returnFocus=null,actionBusy=false,panelRequest=0;
   let tabs=[],activeTab='';
+  let profilePanel=null;
   const deletedJobs=new Set();
   function removeDeletedCards(){
     for(const node of body.querySelectorAll('[data-job-delete-key]'))if(deletedJobs.has(node.dataset.jobDeleteKey)){
@@ -66,6 +71,8 @@ export function installCareerWorkspace({request,getSession,sendPrompt,onReceipt}
     return next;
   }
   function trainingOwner(action){
+    const preparation=[...document.querySelectorAll('.assistant-message [data-preparation-card]')].find(el=>trainingJobId(action)&&el.dataset.trainingJobId===trainingJobId(action));
+    if(preparation)return preparation;
     const owner=[...document.querySelectorAll('[data-training-owner]')].find(el=>el.dataset.trainingOwner===action.id||trainingJobId(action)&&el.dataset.trainingJobId===trainingJobId(action));
     if(owner)return owner;
     // Consultation replies can embed an action alongside evidence and gaps.
@@ -94,6 +101,21 @@ export function installCareerWorkspace({request,getSession,sendPrompt,onReceipt}
     list.append(event);process.hidden=false;
   }
   function syncTrainingOwners(){
+    for(const card of document.querySelectorAll('.assistant-message [data-preparation-card]')){
+      const artifact=(status?.artifacts||[]).find(a=>a.kind==='training'&&card.dataset.trainingJobId&&a.jobId===card.dataset.trainingJobId);
+      const main=card.querySelector('[data-preparation-training-progress]');if(!main)continue;
+      main.hidden=!artifact;
+      if(!artifact)continue;
+      const task=main.querySelector('[data-workspace-task]');
+      if(task?.dataset.workspaceTask===artifact.id)patchTask(task,artifact);else main.innerHTML=taskHtml(artifact);
+      main.querySelector('[data-task-controls]').hidden=true;
+      // A training subtask can finish before the parent consultation resumes.
+      // Keep that distinction visible even against an older backend.
+      if(['paused','training'].includes(card.dataset.status)&&card.dataset.preparationStage==='training'&&artifact.status==='completed'){
+        card.querySelector('[data-preparation-message]').textContent='关联训练已完成，原咨询尚待继续。';
+        card.querySelector('[data-preparation-status]').textContent='待继续分析';
+      }
+    }
     for(const a of status?.actions||[])if(isTrainingAction(a))trainingActions.set(a.id,{...a,jobId:trainingJobId(a)||trainingJobId(trainingActions.get(a.id))});
     for(const owner of document.querySelectorAll('[data-training-owner]')){
       const a=trainingActions.get(owner.dataset.trainingOwner);if(!a)continue;
@@ -119,30 +141,61 @@ export function installCareerWorkspace({request,getSession,sendPrompt,onReceipt}
     }
   }
   const workspace=panel.closest('.assistant-workspace'),resizeKey='career-result-width-ratio-v1';
-  let panelRatio=.5,dragPointer=null;
+  let panelRatio=.5,dragPointer=null,dragStartWidth=0,dragLastX=0,closeMotion=null,expandMotion=null,panelExpanded=false,splitRatio=.5;
   try{const saved=Number(localStorage.getItem(resizeKey));if(saved>0&&saved<1)panelRatio=saved;}catch{}
-  const splitter=document.createElement('div');splitter.className='cw-panel-splitter';splitter.tabIndex=0;splitter.hidden=true;splitter.setAttribute('role','separator');splitter.setAttribute('aria-orientation','vertical');splitter.setAttribute('aria-label','调整对话与结果面板宽度');splitter.setAttribute('aria-controls','careerResultPanel');splitter.title='拖动调整宽度；双击恢复默认';workspace.append(splitter);
-  function panelBounds(){const history=workspace.querySelector('.assistant-history');const historyWidth=history&&getComputedStyle(history).display!=='none'?history.getBoundingClientRect().width:0;const available=workspace.clientWidth-historyWidth;return {available,min:360,max:Math.max(360,available-340)};}
-  function layoutPanel(width){const wide=matchMedia('(min-width:1101px)').matches&&!panel.hidden;splitter.hidden=!wide;if(!wide){workspace.style.removeProperty('--cw-panel-width');return;}const bounds=panelBounds(),value=Math.round(Math.max(bounds.min,Math.min(bounds.max,width??bounds.available*panelRatio)));workspace.style.setProperty('--cw-panel-width',value+'px');splitter.setAttribute('aria-valuemin',String(bounds.min));splitter.setAttribute('aria-valuemax',String(bounds.max));splitter.setAttribute('aria-valuenow',String(value));splitter.setAttribute('aria-valuetext',`结果面板宽度 ${value} 像素`);return value;}
+  const splitter=document.createElement('div');splitter.className='cw-panel-splitter';splitter.tabIndex=0;splitter.hidden=true;splitter.setAttribute('role','separator');splitter.setAttribute('aria-orientation','vertical');splitter.setAttribute('aria-label','调整对话与结果面板宽度，最窄时继续向右可关闭');splitter.setAttribute('aria-controls','careerResultPanel');splitter.title='拖动调整宽度；最窄时继续向右拖动可收起；双击恢复默认';workspace.append(splitter);
+  const historyVisible=()=>getComputedStyle(workspace.querySelector('.assistant-history')).display!=='none';
+  const expandFraction=()=>historyVisible() ? .4 : 1/3;
+  function panelBounds(){const history=workspace.querySelector('.assistant-history');const historyWidth=historyVisible()?history.getBoundingClientRect().width:0;const available=workspace.clientWidth-historyWidth;return {available,min:360,max:Math.max(360,Math.min(available-100,workspace.clientWidth*(1-expandFraction())))};}
+  function layoutPanel(width){if(closeMotion||expandMotion||workspace.classList.contains('cw-history-closing'))return;if(panelExpanded){splitter.hidden=true;return;}const wide=matchMedia('(min-width:1101px)').matches&&!panel.hidden;splitter.hidden=!wide;if(!wide){workspace.style.removeProperty('--cw-panel-width');return;}const bounds=panelBounds(),value=Math.round(Math.max(bounds.min,Math.min(bounds.max,width??bounds.available*panelRatio)));workspace.style.setProperty('--cw-panel-width',value+'px');splitter.setAttribute('aria-valuemin',String(bounds.min));splitter.setAttribute('aria-valuemax',String(bounds.max));splitter.setAttribute('aria-valuenow',String(value));splitter.setAttribute('aria-valuetext',`结果面板宽度 ${value} 像素`);return value;}
   function rememberWidth(width){panelRatio=width/panelBounds().available;try{localStorage.setItem(resizeKey,String(panelRatio));}catch{}}
-  splitter.addEventListener('pointerdown',e=>{if(e.button!==0)return;e.preventDefault();dragPointer=e.pointerId;splitter.setPointerCapture(e.pointerId);workspace.classList.add('cw-resizing');});
-  splitter.addEventListener('pointermove',e=>{if(e.pointerId!==dragPointer)return;const width=layoutPanel(workspace.getBoundingClientRect().right-e.clientX);panelRatio=width/panelBounds().available;});
-  const finishResize=()=>{if(dragPointer===null)return;dragPointer=null;workspace.classList.remove('cw-resizing');rememberWidth(panel.getBoundingClientRect().width);window.dispatchEvent(new Event('resize'));};
+  splitter.addEventListener('pointerdown',e=>{if(e.button!==0||closeMotion||expandMotion||panelExpanded||workspace.classList.contains('cw-history-closing'))return;e.preventDefault();dragLastX=e.clientX;dragStartWidth=panel.getBoundingClientRect().width;dragPointer=e.pointerId;splitter.setPointerCapture(e.pointerId);workspace.classList.add('cw-resizing');});
+  splitter.addEventListener('pointermove',e=>{if(e.pointerId!==dragPointer)return;const rect=workspace.getBoundingClientRect(),movingLeft=e.clientX<dragLastX;dragLastX=e.clientX;const requested=rect.right-e.clientX;if(requested<panelBounds().min-16){close({animate:true,restoreWidth:dragStartWidth});return;}if(movingLeft&&e.clientX-rect.left<rect.width*expandFraction()-16){expandPanel(dragStartWidth);return;}const width=layoutPanel(requested);panelRatio=width/panelBounds().available;});
+  const finishResize=()=>{if(dragPointer===null)return;const pointer=dragPointer;dragPointer=null;if(splitter.hasPointerCapture(pointer))splitter.releasePointerCapture(pointer);workspace.classList.remove('cw-resizing');rememberWidth(panel.getBoundingClientRect().width);window.dispatchEvent(new Event('resize'));};
   splitter.addEventListener('pointerup',finishResize);splitter.addEventListener('pointercancel',finishResize);splitter.addEventListener('lostpointercapture',finishResize);
-  splitter.addEventListener('dblclick',()=>{panelRatio=.5;rememberWidth(layoutPanel());});
-  splitter.addEventListener('keydown',e=>{const {min,max}=panelBounds(),current=panel.getBoundingClientRect().width;const width=e.key==='ArrowLeft'?current+24:e.key==='ArrowRight'?current-24:e.key==='Home'?min:e.key==='End'?max:null;if(width===null)return;e.preventDefault();rememberWidth(layoutPanel(width));});
+  splitter.addEventListener('dblclick',()=>{if(closeMotion)return;panelRatio=.5;rememberWidth(layoutPanel());});
+  splitter.addEventListener('keydown',e=>{if(closeMotion||expandMotion||panelExpanded||workspace.classList.contains('cw-history-closing'))return;const {min,max}=panelBounds(),current=panel.getBoundingClientRect().width;if(e.key==='ArrowRight'&&current<=min+1){e.preventDefault();close({animate:true});return;}if(e.key==='ArrowLeft'&&current>=max-1){e.preventDefault();expandPanel(current);return;}const width=e.key==='ArrowLeft'?current+24:e.key==='ArrowRight'?current-24:e.key==='Home'?min:e.key==='End'?max:null;if(width===null)return;e.preventDefault();rememberWidth(layoutPanel(width));});
   new ResizeObserver(()=>layoutPanel()).observe(workspace);new MutationObserver(()=>layoutPanel()).observe(workspace,{attributes:true,attributeFilter:['class']});
   window.addEventListener('resize',()=>layoutPanel());
   const tabbar=document.createElement('div');tabbar.className='cw-tabs';tabbar.setAttribute('role','tablist');tabbar.setAttribute('aria-label','会话结果标签页');panel.querySelector('.cw-panel-heading').prepend(tabbar);body.setAttribute('role','tabpanel');
+  const expandButton=document.createElement('button');expandButton.type='button';expandButton.className='ghost cw-panel-expand';expandButton.textContent='铺满';expandButton.setAttribute('aria-label','铺满右侧面板');expandButton.setAttribute('aria-pressed','false');$('#careerPanelClose').before(expandButton);
+  const leftPanes=[workspace.querySelector('.assistant-history'),workspace.querySelector('.assistant-chat-shell')];
+  function cancelExpansion(){const old=expandMotion;expandMotion=null;old?.animations.forEach(a=>a.cancel());for(const [el,width,minWidth] of old?.styles||[]){el.style.width=width;el.style.minWidth=minWidth;}workspace.classList.remove('cw-panel-expanding');}
+  function restoreSplit({focus=true}={}){if(!panelExpanded&&!expandMotion)return;cancelExpansion();panelExpanded=false;workspace.classList.remove('cw-panel-expanded');panelRatio=splitRatio;leftPanes[0].inert=workspace.classList.contains('assistant-history-collapsed');leftPanes[1].inert=false;expandButton.textContent='铺满';expandButton.setAttribute('aria-label','铺满右侧面板');expandButton.setAttribute('aria-pressed','false');layoutPanel();window.dispatchEvent(new Event('resize'));if(focus)expandButton.focus();}
+  function expandPanel(restoreWidth=panel.getBoundingClientRect().width){
+    if(panel.hidden||panelExpanded||expandMotion||closeMotion||workspace.classList.contains('cw-history-closing'))return;
+    finishResize();splitRatio=restoreWidth/panelBounds().available;rememberWidth(restoreWidth);splitter.hidden=true;
+    expandButton.textContent='恢复分栏';expandButton.setAttribute('aria-label','恢复聊天与结果分栏');expandButton.setAttribute('aria-pressed','true');
+    const visible=leftPanes.filter(el=>getComputedStyle(el).display!=='none');for(const el of leftPanes)el.inert=true;
+    const finish=()=>{panelExpanded=true;workspace.classList.add('cw-panel-expanded');cancelExpansion();expandButton.focus();window.dispatchEvent(new Event('resize'));};
+    if(matchMedia('(prefers-reduced-motion: reduce)').matches||!matchMedia('(min-width:1101px)').matches){finish();return;}
+    const columns=getComputedStyle(workspace).gridTemplateColumns.split(' ').map(Number.parseFloat),target=columns.map((_,i)=>i===columns.length-1?workspace.clientWidth:0),styles=visible.map(el=>[el,el.style.width,el.style.minWidth]);
+    for(const el of visible){const width=el.getBoundingClientRect().width;el.style.width=width+'px';el.style.minWidth=width+'px';}
+    workspace.classList.add('cw-panel-expanding');
+    const timing={duration:240,easing:'cubic-bezier(.22,1,.36,1)',fill:'forwards'},grid=workspace.animate([{gridTemplateColumns:columns.map(v=>v+'px').join(' ')},{gridTemplateColumns:target.map(v=>v+'px').join(' ')}],timing);
+    const animations=[grid,...visible.map(el=>el.animate([{transform:'translateX(0)'},{transform:'translateX(-100%)'}],timing))];
+    const operation={animations,styles};expandMotion=operation;grid.finished.then(()=>{if(expandMotion===operation)finish();},()=>{});
+  }
+  expandButton.onclick=()=>panelExpanded||expandMotion?restoreSplit():expandPanel();
+  panel.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.defaultPrevented&&(panelExpanded||expandMotion)){event.preventDefault();restoreSplit();}});
   const tabKey=s=>[s.type,s.id||'',s.kind||''].join(':');
   function saveTab(){const t=tabs.find(t=>t.key===activeTab);if(!t||!selection)return;if(selection.type==='evidence')selection.html=body.innerHTML;t.scroll=body.scrollTop;t.filters=[...body.querySelectorAll('.cw-job-filters input,.cw-job-filters select,[data-cw-unknown]')].map(el=>({name:el.getAttributeNames().find(n=>n.startsWith('data-cw-')),value:el.value,checked:el.checked}));}
   function restoreTab(){const t=tabs.find(t=>t.key===activeTab);if(!t)return;for(const f of t.filters||[]){const el=body.querySelector(`[${f.name}]`);if(el){el.value=f.value;if(el.type==='checkbox')el.checked=f.checked;}}if(t.filters?.length)body.querySelector('.cw-job-filters input')?.dispatchEvent(new Event('input',{bubbles:true}));body.scrollTop=t.scroll||0;}
   function renderTabs(){
-    tabbar.innerHTML=tabs.map((t,i)=>`<div class="cw-tab ${t.key===activeTab?'is-active':''}" role="presentation"><button type="button" role="tab" id="cw-tab-${i}" aria-controls="careerResultBody" aria-selected="${t.key===activeTab}" tabindex="${t.key===activeTab?0:-1}" data-cw-tab="${escape(t.key)}" title="${escape(t.title)}">${escape(t.title)}</button>${t.view.type==='status'?'':`<button type="button" class="cw-tab-close" data-cw-tab-close="${escape(t.key)}" aria-label="关闭标签：${escape(t.title)}">×</button>`}</div>`).join('');
+    tabbar.innerHTML=tabs.map((t,i)=>`<div class="cw-tab ${t.key===activeTab?'is-active':''}" role="presentation"><button type="button" role="tab" id="cw-tab-${i}" aria-controls="careerResultBody" aria-selected="${t.key===activeTab}" tabindex="${t.key===activeTab?0:-1}" data-cw-tab="${escape(t.key)}" title="${escape(t.title)}">${escape(t.title)}</button>${tabs.length===1||t.view.type==='status'?'':`<button type="button" class="cw-tab-close" data-cw-tab-close="${escape(t.key)}" aria-label="关闭标签：${escape(t.title)}">×</button>`}</div>`).join('');
     const selected=tabbar.querySelector('[aria-selected="true"]');if(selected){body.setAttribute('aria-labelledby',selected.id);selected.scrollIntoView({block:'nearest',inline:'nearest'});}
   }
   function beginView(view,title){saveTab();panelRequest++;disposeResult();selection=view;activeTab=tabKey(view);let tab=tabs.find(t=>t.key===activeTab);if(!tab){tab={key:activeTab,title,view};tabs.push(tab);}else{tab.title=title;tab.view=view;}open(title);renderTabs();body.replaceChildren();body.scrollTop=0;return panelRequest;}
-  async function activateTab(key){const t=tabs.find(t=>t.key===key);if(!t)return;const s=t.view;if(s.type==='status')await showStatus();else if(s.type==='artifact')await showArtifact(s.id,s.kind);else if(s.type==='collection')openCollectionView(s.id,t.title);else if(s.type==='readiness')showUtility('readiness');else if(s.type==='sources')showUtility('sources');else if(s.type==='web'){showJobSource(s.url,t.title,s.id);}else if(s.type==='evidence'){beginView(s,t.title);body.innerHTML=s.html;removeDeletedCards();restoreTab();}}
+  async function activateTab(key){const t=tabs.find(t=>t.key===key);if(!t)return;const s=t.view;if(s.type==='materials')showMaterials(s.element);else if(s.type==='profiles')showProfiles();else if(s.type==='status')await showStatus();else if(s.type==='artifact')await showArtifact(s.id,s.kind);else if(s.type==='collection')openCollectionView(s.id,t.title);else if(s.type==='readiness')showUtility('readiness');else if(s.type==='sources')showUtility('sources');else if(s.type==='web'){showJobSource(s.url,t.title,s.id);}else if(s.type==='evidence'){beginView(s,t.title);body.innerHTML=s.html;removeDeletedCards();restoreTab();}}
+  function showProfiles(profileId='',version=''){
+    beginView({type:'profiles'},'求职画像');
+    if(!session){body.innerHTML='<div class="cw-empty"><h3>请先打开或开始一段会话</h3><p>画像保存后，可以在这里查看、切换和调整。</p></div>';return;}
+    profilePanel=mountProfilePanel(body,{request,conversationId:session,profileId,version,onReceipt,onSelected:r=>onSession(r.session),onEdit:detail=>{
+      document.dispatchEvent(new CustomEvent('career-profile-edit',{detail}));
+      if(detail.accepted&&matchMedia('(max-width:1100px)').matches){close();$('#assistantMessage').focus();}
+    }});
+    dispose=()=>{profilePanel?.dispose();profilePanel=null;};
+  }
   function showJobSource(url,title,id=url){const view={type:'web',id,url};beginView(view,title||'岗位网页');dispose=mountJobSourceBrowser(body,{url,title,onNavigate:next=>{view.url=next;}});}
   async function closeTab(key){const i=tabs.findIndex(t=>t.key===key);if(i<0)return;const current=key===activeTab;tabs.splice(i,1);if(!current){renderTabs();return;}activeTab='';selection=null;if(tabs.length)await activateTab(tabs[Math.max(0,i-1)].key);else close();}
   function renderConfirmation(){
@@ -165,9 +218,29 @@ export function installCareerWorkspace({request,getSession,sendPrompt,onReceipt}
     const task=trainingArtifactForAction(action,status?.artifacts||[]);if(!task)return;
     if(selection?.type==='artifact'&&selection.id===task.id&&!panel.hidden)renderConfirmation();else void showArtifact(task.id);
   }
+  function showMaterials(element){
+    beginView({type:'materials',element},'资料库');body.classList.add('cw-material-body');body.append(element);
+    dispose=()=>{element.remove();body.classList.remove('cw-material-body');};
+  }
   function disposeResult(){dispose?.();dispose=null;document.dispatchEvent(new CustomEvent('career-result-dispose'));}
-  function close(){finishResize();saveTab();panelRequest++;disposeResult();panel.hidden=true;$('.assistant-workspace').classList.remove('cw-panel-open');layoutPanel();$('#careerResultsToggle').setAttribute('aria-expanded','false');selection=null;returnFocus?.isConnected&&returnFocus.focus();}
-  function open(title){returnFocus=panel.hidden?document.activeElement:returnFocus;panel.hidden=false;$('.assistant-workspace').classList.add('cw-panel-open');layoutPanel();$('#careerResultTitle').textContent=title;$('#careerResultsToggle').setAttribute('aria-expanded','true');if(matchMedia('(max-width:1100px)').matches){panel.focus();$('#careerPanelClose').focus();}}
+  function cancelPanelClose(){const motion=closeMotion;closeMotion=null;motion?.cancel();panel.inert=false;panel.style.removeProperty('width');panel.style.removeProperty('min-width');workspace.classList.remove('cw-panel-closing');}
+  function close({animate=false,restoreWidth}={}){
+    if(panel.hidden||closeMotion)return;
+    restoreSplit({focus:false});
+    finishResize();if(restoreWidth)rememberWidth(restoreWidth);saveTab();panelRequest++;disposeResult();selection=null;
+    $('#careerResultsToggle').setAttribute('aria-expanded','false');
+    const finish=()=>{panel.hidden=true;workspace.classList.remove('cw-panel-open');cancelPanelClose();layoutPanel();returnFocus?.isConnected&&returnFocus.focus();window.dispatchEvent(new Event('resize'));};
+    if(!animate||matchMedia('(prefers-reduced-motion: reduce)').matches||!matchMedia('(min-width:1101px)').matches){finish();return;}
+    // Hold the content width while its grid track slides off the right edge.
+    // Dispose first so a native browser surface cannot float above the animation.
+    const columns=getComputedStyle(workspace).gridTemplateColumns.split(' ').map(Number.parseFloat),last=columns.length-1;
+    const start=columns.map(v=>v+'px').join(' '),width=panel.getBoundingClientRect().width;
+    columns[last-1]+=columns[last];columns[last]=0;
+    panel.style.width=width+'px';panel.style.minWidth=width+'px';panel.inert=true;splitter.hidden=true;workspace.classList.add('cw-panel-closing');
+    const motion=workspace.animate([{gridTemplateColumns:start},{gridTemplateColumns:columns.map(v=>v+'px').join(' ')}],{duration:220,easing:'cubic-bezier(.22,1,.36,1)',fill:'forwards'});
+    closeMotion=motion;motion.finished.then(()=>{if(closeMotion===motion)finish();},()=>{});
+  }
+  function open(title){cancelPanelClose();returnFocus=panel.hidden?document.activeElement:returnFocus;panel.hidden=false;$('.assistant-workspace').classList.add('cw-panel-open');layoutPanel();$('#careerResultTitle').textContent=title;$('#careerResultsToggle').setAttribute('aria-expanded','true');if(matchMedia('(max-width:1100px)').matches){panel.focus();$('#careerPanelClose').focus();}}
   function error(text){body.innerHTML=`<div class="cw-empty" role="alert"><h3>暂时无法读取</h3><p>${escape(text)}</p><button type="button" class="ghost" data-cw-retry>重新读取</button></div>`;}
   function taskHtml(a,{detail=false}={}){
     const run=a.run||a,p=run.progress,trainingProgress=a.kind==='training'?trainingProgressText(a):null,progress=trainingProgress?.percent??(p?.total>0?Math.min(100,Math.round((p.done||0)/p.total*100)):null);
@@ -255,6 +328,7 @@ export function installCareerWorkspace({request,getSession,sendPrompt,onReceipt}
     try{
       const next=await request('/api/assistant/workspace?conversationId='+encodeURIComponent(id));if(id!==session||epoch!==generation)return;
       const before=selection?.id&&status?.artifacts?.find(a=>a.id===selection.id);status=next;renderStatus();
+      if(selection?.type==='profiles')void profilePanel?.refresh();
       const after=selection?.id&&status.artifacts.find(a=>a.id===selection.id);
       if(after&&selection?.type==='artifact'&&after.kind==='training'){
         const card=body.querySelector('[data-workspace-task]');if(card?.dataset.workspaceTask===after.id)patchTask(card,after,true);renderConfirmation();
@@ -339,15 +413,15 @@ export function installCareerWorkspace({request,getSession,sendPrompt,onReceipt}
     else if(e.target.closest('[data-cw-task-control]'))void prepareTaskControl(e.target.closest('[data-cw-task-control]'));
     else if(prompt)sendPrompt(prompt.dataset.workspacePrompt);
     else if(artifact)void showArtifact(artifact.dataset.workspaceArtifact);
-    else if(profile)void showArtifact(profile.dataset.workspaceProfile,'profile');
+    else if(profile||e.target.closest('[data-workspace-profiles]'))showProfiles();
     else if(e.target.closest('[data-workspace-status]'))void showStatus();
     else if(e.target.closest('[data-workspace-utility]'))showUtility(e.target.closest('[data-workspace-utility]').dataset.workspaceUtility);
     else if(e.target.closest('[data-cw-retry]'))selection?.type==='artifact'?void showArtifact(selection.id,selection.kind):void showStatus();
     else if(e.target.closest('[data-cw-supplement]')){$('#assistantMessage').placeholder='补充真实技能与经历，或告诉我如何调整画像…';if(matchMedia('(max-width:1100px)').matches)close();$('#assistantMessage').focus();}
   });
   $('#careerPanelClose').onclick=close;
-  $('#careerResultsToggle').onclick=()=>panel.hidden?void showStatus():close();
-  panel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();}if(e.key==='Tab'&&matchMedia('(max-width:1100px)').matches){const els=[...panel.querySelectorAll('button,input,select,textarea,a[href],summary')].filter(el=>!el.disabled&&el.getClientRects().length);if(e.shiftKey&&document.activeElement===els[0]){e.preventDefault();els.at(-1)?.focus();}else if(!e.shiftKey&&document.activeElement===els.at(-1)){e.preventDefault();els[0]?.focus();}}});
+  $('#careerResultsToggle').onclick=()=>panel.hidden||closeMotion?void showStatus():close();
+  panel.addEventListener('keydown',e=>{if(e.defaultPrevented)return;if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();}if(e.key==='Tab'&&matchMedia('(max-width:1100px)').matches){const els=[...panel.querySelectorAll('button,input,select,textarea,a[href],summary')].filter(el=>!el.disabled&&el.getClientRects().length);if(e.shiftKey&&document.activeElement===els[0]){e.preventDefault();els.at(-1)?.focus();}else if(!e.shiftKey&&document.activeElement===els.at(-1)){e.preventDefault();els[0]?.focus();}}});
   setInterval(()=>void refresh(),3500);
   return {
     applyTrainingReceipt(turn,replay=false){
@@ -385,7 +459,17 @@ export function installCareerWorkspace({request,getSession,sendPrompt,onReceipt}
         }
         syncActions();
       }
-      if(!replay&&result?.mode==='workspace'&&result.open==='profile'){void refresh().then(()=>{const a=status?.artifacts?.find(a=>a.kind==='matching');if(a)void showArtifact(a.id,'profile');});}
+      if(result?.profile_view){
+        const view=result.profile_view,button=document.createElement('button');
+        button.type='button';button.className='cw-result-link';button.dataset.profileView=view.profile_id;button.textContent='查看个人画像 ↗';
+        button.addEventListener('click',()=>showProfiles(view.profile_id,view.version));
+        item.querySelector('.assistant-message-text').after(button);
+        if(!replay)showProfiles(view.profile_id,view.version);
+      }
+      else if(!replay&&(result?.open==='profile'||result?.operation==='profile_library'&&result?.status==='ready'||result?.action?.operation==='profile_update')){
+        const profileId=result.action?.profile_id||result.profile_id;
+        if(selection?.type==='profiles')void profilePanel?.refresh({profileId,follow:!profileId});else showProfiles(profileId);
+      }
       else if(!replay&&result?.mode==='workspace'&&result.open==='status')void showStatus();
       else if(!replay&&result?.mode==='workspace'&&['sources','discovery'].includes(result.open))showUtility(result.open);
       if(result?.sources?.length){
@@ -404,6 +488,8 @@ export function installCareerWorkspace({request,getSession,sendPrompt,onReceipt}
       }
       void refresh();
     },
+    openMaterialPanel(element){showMaterials(element);},
+    closeMaterialPanel(){return closeTab(tabKey({type:'materials'}));},
     openCollection(id){openCollectionView(id);},
     refresh
   };

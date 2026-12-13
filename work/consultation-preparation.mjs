@@ -1,18 +1,19 @@
-import {roleNameKey} from './role-name-identity.mjs';
-import {matchingRoleTraining,matchingRolePreparation,trainingLinkState} from './role-preparation-links.mjs';
-import {scopeQueryIdentity} from './consultation-scope-choice.mjs';
-import {sumPreparationUsage,trainingPreparationUsage,preparationUsage} from './preparation-usage.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import {writeJsonAtomic} from './collector_storage.mjs';
 import {preparationBudget} from './preparation-budget.mjs';
 import {traceOperation} from './assistant_observability.mjs';
+import {matchingRoleTraining,matchingRolePreparation,trainingLinkState} from './role-preparation-links.mjs';
+import {roleNameKey} from './role-name-identity.mjs';
+import {trainingReadinessSummary} from './training-readiness-summary.mjs';
+import {scopeQueryIdentity} from './consultation-scope-choice.mjs';
+import {sumPreparationUsage,trainingPreparationUsage,preparationUsage} from './preparation-usage.mjs';
 
 const terminal=new Set(['completed','cancelled','superseded']);
 const errors=new Set(['failed','partial','paused','interrupted','cancelled','needs_samples','needs_validation','awaiting_confirmation','rejected']);
 const canPrepareTraining=pool=>pool?.sufficient===true&&pool.requiresSemanticRecall!==true&&pool.annotationReadiness?.ready!==false&&pool.candidates>=143&&pool.usable>=500;
-const trainingPoolText=pool=>pool?.requiresSemanticRecall?'目标疑似数据量尚未完成评估，不能开始标注或训练。':`目标疑似候选 ${pool.candidates} 条、可用去重正文 ${pool.usable} 条；疑似候选不是已确认正例。`;
+const trainingPoolText=pool=>trainingReadinessSummary(pool.role||'目标岗位',pool);
 const clean=e=>String(e?.message||e).replace(/(?:sk-|lsv2_)[\w.-]+/g,'[密钥隐藏]').slice(0,350);
 const authorization=w=>({taskId:w.taskId,role:w.role,scope:w.scope,queryScope:w.queries,...(w.scopeChoice?{scopeChoice:w.scopeChoice,scopeDecision:w.scopeDecision||null}:{}),collectionConfig:w.collectionPlan?.config||null,maxCost:w.maxCost,steps:w.steps});
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -158,7 +159,7 @@ export function createConsultationPreparation({directory,repository,store,collec
       scope:{inputFile:'kb://all',sampleCount:500,semanticSampleCount:200,trainingSource:'复用本机全岗位库，以确认的目标方向筛选；候选不等于目标岗位'},
       steps:['检查分类器和可查询岗位数据','核对可用正文及技能职责语义候选',...(needsCollection?['确认后补充采集']:[]),...(readiness.status==='classifier_missing'?['先评估TextCNN技能职责双路疑似量；达到143条后单独确认标注训练，正例125条才训练验收']:[]),'分类、按需提取技能职责并发布','统计分析并继续回答原问题'],
       confirmationStage:readiness.status==='classifier_missing'&&!needsCollection?'training':needsCollection?'collection':'analysis',pool:preflight,
-      message:needsCollection?'现有可用样本或岗位数据不足，请确认补采范围；采集后重新检查样本，训练分类器需单独确认。':readiness.status==='classifier_missing'?`${trainingPoolText(preflight)}可确认准备训练；技能职责召回、标注和训练门槛仍须逐步通过。`:'复用现有分类器和岗位数据，准备完成后自动统计并继续回答原问题。',needsCollection};
+      message:needsCollection?'现有可用样本或岗位数据不足，请确认补采范围；采集后重新检查样本，训练分类器需单独确认。':readiness.status==='classifier_missing'?`${trainingPoolText(preflight)}请确认训练。`:'复用现有分类器和岗位数据，准备完成后自动统计并继续回答原问题。',needsCollection};
     if(needsCollection)w.collectionPlan=await collectionPlan(role,queries);
     if(staged){w.workflowVersion=3;if(readiness.status==='classifier_missing')await sourceStage(w,preflight);}
     if(savedProbe)w.preparationIdentity=(await savedProbe(role)).identity;
@@ -300,7 +301,7 @@ export function createConsultationPreparation({directory,repository,store,collec
   async function awaitTraining(w,available,{collectionStatus}={}){
     if(!canPrepareTraining(available))throw Error('疑似候选未通过准入，不能生成训练确认卡');
     w.pool=available;w.status='awaiting_training';w.stage='training_confirmation';w.confirmationStage='training';w.pauseReason=null;w.progress=null;
-    w.message=`${collectionStatus&&collectionStatus!=='completed'?'采集暂未全部完成，已保存的数据可用于训练候选检查。':''}${trainingPoolText(available)}请确认准备训练；候选与标签达标、训练完成后自动分类、统计并回答原问题。`;
+    w.message=`${trainingPoolText(available)}请确认训练。`;
     await save(w);
   }
   async function awaitCandidates(w){

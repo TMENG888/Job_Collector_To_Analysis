@@ -1,4 +1,7 @@
+import {diagnosticStage} from './assistant_diagnostics.mjs';
+import {trainingReadinessSummary} from './training-readiness-summary.mjs';
 import {applyContextUpdate} from './assistant_context.mjs';
+import {createProfilePanel} from './profile_panel.mjs';
 import {publicProfileAction} from './profile_confirmation.mjs';
 import {randomUUID} from 'node:crypto';
 import {assistantUsage} from './model_usage.mjs';
@@ -46,11 +49,12 @@ export function workspaceIntent(message,{hasResume=false,hasMatching=false}={}){
 }
 
 export function createCareerWorkspace({repository,catalog,quality,matching,training,rows,startAnalysis,analysisSelection,analysisReport,removeClassifier=null,collectionControl=null,queryReadiness=null,trainingReadiness=null,diagnosisModelFactory=null,now=Date.now}){
+  const profilePanel=createProfilePanel({repository,matching,now});
   const workspace=state=>{const w=state.workspace??={version:1};w.actions??=[];w.artifacts??=[];return w;};
   const briefAction=a=>a.operation==='profile_update'?publicProfileAction(a):({id:a.id,...(a.parentTaskId?{parentTaskId:a.parentTaskId}:{}),...(['training','resume_training','cancel_training'].includes(a.operation)?{jobId:a.jobId||a.payload?.id||a.receipt?.id}:{}),operation:a.operation,role:a.role,title:labels[a.operation],status:a.status,retryable:a.retryable===true,createdAt:a.createdAt,expiresAt:a.expiresAt,message:a.message,receipt:a.receipt});
   const unstartedJob=(a,jobs)=>a.operation==='training'&&a.jobId&&jobs.find(j=>j.id===a.jobId&&j.status==='queued'&&!j.runId&&!j.confirmedAt);
   async function resolveRole(text,state,requested){
-    const available=(await catalog()).roles.filter(r=>r.status==='ready').map(r=>r.role);
+    const available=(await diagnosticStage('workspace.classifier_catalog',catalog)).roles.filter(r=>r.status==='ready').map(r=>r.role);
     const canonical=value=>{const candidates=rolesInQuestion(value);return available.includes(value)?value:available.find(r=>rolesInQuestion(r).some(x=>candidates.includes(x)))||value;};
     if(requested){if(typeof requested!=='string'||!requested.trim()||requested.length>80)throw Error('岗位名称需为1–80字');return {role:canonical(requested.trim()),available};}
     const mentioned=available.filter(r=>text.includes(r)).sort((a,b)=>b.length-a.length);
@@ -62,19 +66,18 @@ export function createCareerWorkspace({repository,catalog,quality,matching,train
   }
   function gap(code,title,message,options=[]){return {code,title,message,options};}
   async function missingMatchingRole(role,state){
-    const w=workspace(state),base=`“${role}”还没有可用分类器，暂时不能给出该方向的岗位匹配与差距结论。`;
+    const w=workspace(state),base=`“${role}”缺少岗位分类器。`;
     let pool;
     const pending=await Promise.resolve().then(()=>training?.list?.()).catch(()=>null)||{jobs:[]};
     const sameRole=value=>value===role||rolesInQuestion(role).length===1&&rolesInQuestion(value).includes(rolesInQuestion(role)[0]);
     const existing=(pending.jobs||[]).find(j=>sameRole(j.role)&&j.status!=='queued'&&!finished.has(j.status));
     if(existing)return {status:'partial',mode:'workspace',needsPreparation:true,message:`${base}\n已有训练任务正在${existing.status==='training'?'训练':'准备'}，等待完成并发布岗位数据后再匹配。`,gaps:[],sources:[]};
-    try{pool=await trainingReadiness?.(role);}catch{}
+    try{pool=await diagnosticStage('workspace.training_readiness',()=>trainingReadiness?.(role));}catch{}
     if(!pool||typeof pool.sufficient!=='boolean')return {status:'partial',mode:'workspace',needsPreparation:true,message:`${base}\n尚未完成训练数据检查，不能直接判断需要补采还是训练。`,gaps:[gap('classifier_missing','需要检查岗位候选数据','',[])],sources:[]};
     // Admission uses current source/index evidence, not a previous failed run.
     const canPrepare=pool.sufficient===true&&pool.requiresSemanticRecall!==true&&pool.candidates>=143&&pool.usable>=500;
     const needsCollection=pool.needsCollection===true;
-    if(!canPrepare&&!needsCollection)return {status:'partial',mode:'workspace',needsPreparation:true,readiness:pool,message:base+'\n'+(pool.message||'岗位技能职责召回尚未完成；不能据此启动训练或要求补采。'),gaps:[gap('training_probe_pending',role+' · 数据探测待完成',pool.message||'')],sources:[]};
-    const counts=[pool.sources?.filter(s=>s.relation==='possible').length?'历史相关采集检索词：'+[...new Set(pool.sources.filter(s=>s.relation==='possible').flatMap(s=>s.keywords))].join('、')+'。':'',pool.usable!=null?`累计全库可用去重正文 ${pool.usable} 条；`:'',pool.candidates!=null?`TextCNN技能与职责双路相似度的调和平均达到0.36：去重疑似 ${pool.candidates} 条（不是已确认正例）。`:pool.message].filter(Boolean).join('');
+    if(!canPrepare&&!needsCollection)return {status:'partial',mode:'workspace',needsPreparation:true,readiness:pool,message:base+'\n'+'需要先完成疑似数据评估。',gaps:[gap('training_probe_pending',role+' · 待评估','')],sources:[]};
     let action;
     let preparationError=false;
     try{if(canPrepare){
@@ -86,8 +89,8 @@ export function createCareerWorkspace({repository,catalog,quality,matching,train
       action=current?{...previous,status:current.status}:(await collectionControl.prepare({action:'create_start',label:role,keywords:role.split('/').filter(Boolean),city_scope:'all',platform_scope:'all'},state,`创建并启动${role}岗位补充采集任务，覆盖全国所有已支持城市和平台`,{preservePending:true})).action;
       if(action){w.matchingPrerequisites??={};w.matchingPrerequisites[role]=action;}
     }}catch{preparationError=true;}
-    const next=canPrepare?'疑似候选已通过标注准入，可确认标注并训练；标注后至少125条正例且质量验收通过，才分类发布岗位快照。':'可用正文或已核验目标候选不足，建议先补充采集该方向岗位后重新检查。';
-    return {status:'partial',mode:action&&!action.operation?'collection':'workspace',needsPreparation:true,readiness:pool,message:`${base}\n${counts}\n${next}${action?'请在下方确认；当前尚未启动。':preparationError?'本轮确认卡准备失败，已有回答保留，尚未启动操作。':''}`,action,gaps:[gap(canPrepare?'classifier_missing':'training_samples_insufficient',`${role} · ${canPrepare?'待准备训练':'待补充数据'}`,counts)],sources:[]};
+    const next=canPrepare?`\n\n${trainingReadinessSummary(role,pool)}请确认训练。`:'可用岗位数据不足，请确认补充采集。';
+    return {status:'partial',mode:action&&!action.operation?'collection':'workspace',needsPreparation:true,readiness:pool,message:`${base}${next}${action?'':preparationError?'本轮确认卡准备失败，已有回答保留，尚未启动操作。':''}`,action,gaps:canPrepare&&action?.operation==='training'?[]:[gap(canPrepare?'classifier_missing':'training_samples_insufficient',`${role} · ${canPrepare?'待准备训练':'待补充数据'}`,'')],sources:[]};
   }
   async function prepare(args,state,body={}){
     if(!Object.hasOwn(labels,args.operation))throw Error('不支持的工作台操作');
@@ -113,6 +116,8 @@ export function createCareerWorkspace({repository,catalog,quality,matching,train
       return {status:'ready',mode:'workspace',message:`已检查 ${Number(report.total).toLocaleString()} 条岗位，${Number(report.problemJobs).toLocaleString()} 条存在质量提示。`,artifact,gaps:report.usable?.body<report.total?[gap('body_missing','部分岗位缺少可用正文',`${report.total-report.usable.body} 条不能用于可靠的技能提取。`,[{label:'检查采集进度',prompt:'查看采集任务列表'}])]:[],sources:[]};
     }
     if(['status','profile'].includes(operation))return {status:'ready',mode:'workspace',message:operation==='profile'?(w.matchingId?'已打开本会话人才画像。':'本会话还没有人才画像，请上传简历并说明目标岗位。'):'已读取本会话关联任务。',open:operation,sources:[]};
+    const resume=body.resume??resumeMessage(String(body.message||''))??w.pendingResume;
+    if(operation==='matching'&&!w.matchingId&&!resume)return {status:'clarification',mode:'workspace',message:'请先上传简历，或补充技能、经历和学历等个人信息。',sources:[]};
     const {role,available}=operation==='training'
       ?{role:args.role?validateTrainingRole(args.role):null,available:[]}
       :await resolveRole(String(body.message||''),state,args.role);
@@ -127,13 +132,11 @@ export function createCareerWorkspace({repository,catalog,quality,matching,train
       const artifact={id:randomUUID(),kind:'analysis',role,title:`${role} · 岗位洞察`,createdAt:now(),reused:!!state.reused};w.artifacts=w.artifacts.filter(a=>!(a.kind==='analysis'&&a.role===role));w.artifacts.unshift(artifact);w.artifacts=w.artifacts.slice(0,30);
       return {status:'ready',mode:'workspace',message:state.reused?'已复用同一分类器版本的分析快照。':'岗位分析已启动，完成后可在本会话查看。',artifact,sources:[]};
     }
-    const resume=body.resume??resumeMessage(String(body.message||''))??w.pendingResume;
-    if(operation==='matching'&&!w.matchingId&&!resume)return {status:'clarification',mode:'workspace',message:'请上传简历或粘贴简历正文，接着发送目标岗位名称。',sources:[]};
     if(operation==='matching'){
       w.matchingTargets??={};if(w.matchingRole&&w.matchingId)w.matchingTargets[w.matchingRole]={id:w.matchingId,sessionId:w.matchingSessionId};
     }
     const target=operation==='matching'?w.matchingTargets[role]:null;
-    const action={id:randomUUID(),operation,role,status:'pending',createdAt:now(),expiresAt:now()+30*60*1000,message:operation==='training'?`训练“${role}”分类器？固定标注500条，使用DeepSeek与Qwen，完成后显示Token费用。`:`${w.matchingId?'更新本会话画像并重新匹配':'解析简历并匹配'}“${role}”？将发送脱敏资料给DeepSeek，完成后显示Token费用。`,
+    const action={id:randomUUID(),operation,role,status:'pending',createdAt:now(),expiresAt:now()+30*60*1000,message:operation==='training'?`确认训练“${role}”分类器？`:`${w.matchingId?'更新本会话画像并重新匹配':'解析简历并匹配'}“${role}”？将发送脱敏资料给DeepSeek，完成后显示Token费用。`,
       ...(operation==='training'?{nameContract:trainingNameContract}:{}),payload:operation==='training'?{}:target?{id:target.id,message:String(body.message||'请根据补充资料完善人才画像'),documents:resume?[{name:'补充资料',text:resume}]:[]}:{resume:resume||await profileContext(state),filename:body.filename||'简历'}};
     // Stored only in the encrypted session. Never return attached text in cards.
     for(const a of w.actions)if(a.status==='pending'&&a.operation===operation&&a.role===role){a.status='cancelled';delete a.payload;}
@@ -153,7 +156,7 @@ export function createCareerWorkspace({repository,catalog,quality,matching,train
     const roles=semantic.workspace_roles?.length?semantic.workspace_roles:w.matchingRoles?.length?w.matchingRoles:Object.keys(targets);
     for(const requested of roles){
       const {role,available}=await resolveRole('',state,requested),target=targets[role];
-      if(!available.includes(role)){missing.push(await missingMatchingRole(role,state));continue;}
+      // Saved-result reads do not schedule classifier preparation.
       if(!target){sections.push(`${role}：尚未建立对应匹配结果。`);continue;}
       const latest=runs.find(r=>r.sessionId===target.sessionId),id=latest?.id||target.id;
       let result;try{result=await matching.result(id);}catch{sections.push(`${role}：${latest?.message||'匹配尚未完成，可查看会话任务。'}`);continue;}
@@ -161,42 +164,40 @@ export function createCareerWorkspace({repository,catalog,quality,matching,train
       let jobs=coverageRankedJobs(result.jobs,result.coverage||{});
       const keyword=result.version==='resume-bm25-skills-v1',all=jobs.length,filters=w.matchingFilters;
       jobs=matchingFilteredJobs(jobs,filters,w.matchingExcludeFilters);
-      const match=String(message).match(/第\s*([1-9]\d*)\s*(?:个|条|份|家)/),position=match?Number(match[1])-1:null;
+      const position=semantic.workspace_position?semantic.workspace_position-1:null;
       if(position!==null&&position>=jobs.length){sections.push(`${role}：当前筛选结果没有第${position+1}条，请重新指定。`);continue;}
-      if(/这份|这个岗位|这条/.test(message)&&position===null&&jobs.length>1){sections.push(`${role}：要解释哪一条岗位？请回复“第1条”这样的序号。`);continue;}
-      const requestedCount=String(message).match(/(?:挑|选|推荐|找|看)(?:出|择)?\s*([1-9]|10|一|二|两|三|四|五|六|七|八|九|十)\s*(?:家|份|条|个)/)?.[1];
-      const topCount=requestedCount?(Number(requestedCount)||({'一':1,'二':2,'两':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,'十':10})[requestedCount]):3;
+      const topCount=semantic.workspace_count??3;
       const selected=position===null?jobs.slice(0,topCount):[jobs[position]];sources.push(...selected.map(j=>({...j,role})));
       w.matchingViews??={};w.matchingViews[role]={runId:id,filters:structuredClone(filters),exclude_filters:structuredClone(w.matchingExcludeFilters),shownKeys:selected.map(j=>j.key),at:now()};
       const text=selected.map((j,i)=>{const assessment=result.coverage?.[j.key],c=requirementCoverage(assessment);return `**${position===null?i+1:position+1}. ${j.job_name} · ${j.company||'公司未提供'}**\n${keyword?'技能关键词匹配度':'匹配度'}：${c?.percentage!=null?`${c.percentage.toLocaleString('zh-CN',{maximumFractionDigits:1})}%（${c.matched}/${c.total}项${keyword?'技能关键词命中':'要求有证据支持'}）`:keyword?(c?.pending?'任职要求待完善，已识别项不能代表全部要求':'未识别出可计分的必需技能'):'待评估，当前仅有检索/重排顺序，不能换算能力百分比'}\n`+(assessment?.items||[]).map(r=>`- ${r.status==='met'?(keyword?'技能词命中':'有证据满足'):r.status==='partial'?'部分证据':'简历未体现'}：${r.requirement}。${r.reason}${r.resume_evidence?` 简历证据：“${r.resume_evidence}”`:''}`).join('\n');}).join('\n\n');
       const gaps=selected.flatMap(j=>(result.coverage?.[j.key]?.items||[]).filter(r=>!r.optional&&r.status!=='met')),counts=new Map();for(const g of gaps)counts.set(g.requirement,(counts.get(g.requirement)||0)+1);
-      const suggestions=/补什么|学哪|提升|补强|差什么|差在哪/.test(message)?'\n\n优先核对的两项缺口：'+[...counts].sort((a,b)=>b[1]-a[1]).slice(0,2).map(([k,n])=>`${k}（当前选中岗位中有${n}条提到）`).join('；')+'。先确认是否已有未写入简历的证据，再决定学习或补做项目。':'';
+      const suggestions=''; // Explanations use the explicit matching_diagnosis capability.
       sections.push(`### ${role}\n\n${keyword?'分类器快照岗位':'重排后的候选'} ${all} 条，按本轮条件过滤后 ${jobs.length} 条。${jobs.length?'':'这只是当前召回候选范围，不能据此断言全库没有岗位；可扩大召回或检查数据。'}${keyword?'技能关键词匹配度按已识别的必需技能命中数计算；新结果仅在要求完成提取后计分，未完成时保留已识别项并标记待完善；不代表熟练度；':'匹配度按有证据完整满足的必需要求数计算；'}简历未体现不代表不会，也不表示录用概率。\n\n${text}${suggestions}`);
     }
     if(w.matchingFilters.employment_type?.includes('应届'))sections.push('应届标签不代表在读一定可投，仍需核对毕业时间和岗位原文要求。');
     const cards=missing.flatMap(r=>r.action?[r.action]:[]);
     return {status:missing.length?'partial':'ready',mode:cards[0]&&!cards[0].operation?'collection':'workspace',message:[...sections,...(missing.length?['接下来需要补齐的部分',...missing.map(r=>r.message)]:[])].join('\n\n'),action:cards[0],additionalActions:cards.slice(1),gaps:missing.flatMap(r=>r.gaps||[]),sources,filters:w.matchingFilters,exclude_filters:w.matchingExcludeFilters};
   }
-  async function run(body,semantic=null){
+  async function run(body,semantic=null,{lockedRecord=null}={}){
     if(semantic?.plan?.kind==='catalog')return null;
     if(semantic&&['clarify','collection'].includes(semantic.route))return null;
     const id=body.conversationId||randomUUID();
-    return repository.withLock(id,async()=>{
-      let record=await repository.read(id);if(body.conversationId&&!record)throw Error('会话不存在，请新建会话');
+    const execute=async()=>{
+      let record=lockedRecord||await diagnosticStage('workspace.session_read',()=>repository.read(id));if(body.conversationId&&!record)throw Error('会话不存在，请新建会话');
       if(semantic?.snapshotUpdated!==undefined&&record?.updated!==semantic.snapshotUpdated)throw Error('会话已更新，请重新提问');
       record??={id,title:redactPersonalInfo(String(body.message||'求职会话')).slice(0,30),created:now(),updated:now(),state:{filters:{},history:[],recent:[],compared:[]},turns:[]};
-      let operation=semantic?.workspace_operation||workspaceIntent(body.message,{hasResume:body.resume!=null,hasMatching:!!record.state.workspace?.matchingId});
+      let operation=semantic?semantic.workspace_operation:workspaceIntent(body.message,{hasResume:body.resume!=null,hasMatching:!!record.state.workspace?.matchingId});
       if(operation==='training'&&semantic?.route==='career'&&!semantic.training_intent)return null;
-      if(/^(?:先)?(?:算了|别做|不要执行|取消(?:这些|以上|当前)?操作)[，,。！!\s]*(?:我再了解了解[，,。\s]*)?(?:这些操作先别做[。！!\s]*)?$/.test(String(body.message).trim())||/^先算了.*先别做/.test(String(body.message))){
+      if(!semantic&&(/^(?:先)?(?:算了|别做|不要执行|取消(?:这些|以上|当前)?操作)[，,。！!\s]*(?:我再了解了解[，,。\s]*)?(?:这些操作先别做[。！!\s]*)?$/.test(String(body.message).trim())||/^先算了.*先别做/.test(String(body.message)))){
         let count=0;for(const a of [...(record.state.workspace?.actions||[]),...(record.state.actions||[])])if(a.status==='pending'){a.status='cancelled';delete a.payload;count++;}
-        delete record.state.insightPending;const turn=turnFor(record,{status:'ready',mode:'workspace',message:count?'已取消待确认操作。':'当前没有待确认操作；可以继续咨询。',sources:[]},body.message);await repository.write(record);turn.session=repository.metadata(record);return turn;
+        delete record.state.insightPending;const turn=turnFor(record,{status:'ready',mode:'workspace',message:count?'已取消待确认操作。':'当前没有待确认操作；可以继续咨询。',sources:[]},body.message);await diagnosticStage('workspace.session_write',()=>repository.write(record));turn.session=repository.metadata(record);return turn;
       }
       if(!operation)return null;
       if(body.editTurnId)record=reviseConversation(record,body,now);
       if(typeof body.message!=='string'||!body.message.trim()||body.message.length>40000||body.resume!=null&&(typeof body.resume!=='string'||body.resume.length>40000))throw Error('提问或附件文本长度无效');
       const w=workspace(record.state);
-      let roles=semantic?.workspace_roles?.length?semantic.workspace_roles:rolesInQuestion(body.message);
-      if(operation==='matching'&&!roles.length&&w.matchingRoles?.length)roles=w.matchingRoles;
+      let roles=semantic?semantic.workspace_roles||[]:rolesInQuestion(body.message);
+      if(!semantic&&operation==='matching'&&!roles.length&&w.matchingRoles?.length)roles=w.matchingRoles;
       let result;
       if(operation==='matching_diagnosis')result=await explainMatchingDiagnosis(record.state,semantic,body);
       else if(operation==='profile_plan')result=await executeProfilePlan(record.state,semantic,body);
@@ -206,7 +207,7 @@ export function createCareerWorkspace({repository,catalog,quality,matching,train
         const originalResume=w.pendingResume||[...w.actions].reverse().find(a=>a.status==='pending'&&a.operation==='matching'&&a.payload?.resume)?.payload.resume;
         const uploaded=body.resume??resumeMessage(String(body.message));
         const sharedResume=uploaded??(!w.matchingId&&originalResume?originalResume+'\n\n【本轮补充或修正】\n'+String(body.message):w.pendingResume);
-        const results=[];for(const role of roles){if(sharedResume)w.pendingResume=sharedResume;results.push(await prepare({operation,role},record.state,{...body,...(sharedResume?{resume:sharedResume}:{})}));}
+        const results=[];for(const role of roles){if(sharedResume)w.pendingResume=sharedResume;results.push(await diagnosticStage('workspace.prepare_role',()=>prepare({operation,role},record.state,{...body,...(sharedResume?{resume:sharedResume}:{})})));}
         w.matchingRoles=roles;const ready=results.filter(r=>!r.needsPreparation),missing=results.filter(r=>r.needsPreparation),ordered=[...ready,...missing],cards=ordered.flatMap(r=>r.action?[r.action]:[]);
         if(results.some(r=>r.status==='clarification'||r.needsPreparation)&&sharedResume)w.pendingResume=sharedResume;
         result={status:results.some(r=>r.status!=='ready')?'partial':'ready',mode:cards[0]&&!cards[0].operation?'collection':'workspace',message:[...ready.map(r=>r.message),...(missing.length?['接下来需要补齐的部分',...missing.map(r=>r.message)]:[])].join('\n\n'),action:cards[0],additionalActions:cards.slice(1),gaps:ordered.flatMap(r=>r.gaps||[]),sources:[]};
@@ -220,7 +221,7 @@ export function createCareerWorkspace({repository,catalog,quality,matching,train
             const old=w.actions.find(a=>a.id===intent.action_id);old.status='cancelled';delete old.payload;old.receipt={message:'岗位名称已纠正，请使用新的确认卡。'};
           }
         }
-      }else result=await prepare({operation},record.state,body);
+      }else result=await diagnosticStage('workspace.prepare',()=>prepare({operation,...(semantic?{role:roles[0],artifactId:semantic.workspace_artifact_id}: {})},record.state,body));
       const turn=turnFor(record,result,body.resume!=null?'［上传简历］ '+body.message:resumeMessage(body.message)!==null?'［粘贴简历］':body.message);
       if(operation==='usage')turn.trace=[{tool:'conversation_usage',status:result.status,rows:result.usage_report.items.length}];
       if(operation==='profile_plan')turn.trace=result.steps;
@@ -229,8 +230,9 @@ export function createCareerWorkspace({repository,catalog,quality,matching,train
       applyContextUpdate(record.state,semantic);
       if(semantic?.diagnostic){turn.intent_recognition=semantic.diagnostic;turn.usage=assistantUsage({requests:[...(semantic.diagnostic.additional_requests||[]),...(semantic.diagnostic.http_status?[semantic.diagnostic]:[])]});}
       if(result.editUsage||result.modelUsage){const a=turn.usage||{input:0,output:0,estimate:0,unknown:0,requests:0},b=result.editUsage||result.modelUsage;turn.usage={...a,input:a.input+b.input,output:a.output+b.output,estimate:a.estimate==null||b.estimate==null?null:a.estimate+b.estimate,unknown:(a.unknown||0)+(b.unknown||0),requests:(a.requests||0)+(b.requests||0)};}
-      await repository.write(record);turn.session=repository.metadata(record);return turn;
-    });
+      await diagnosticStage('workspace.session_write',()=>repository.write(record));turn.session=repository.metadata(record);return turn;
+    };
+    return lockedRecord?execute():repository.withLock(id,execute);
   }
   async function explainMatchingDiagnosis(state,semantic,body){
     const query=validateMatchingDiagnosis({type:'matching_diagnosis',...semantic.diagnosis_query}),w=workspace(state),diagnostics=[],missing=[],steps=[];
@@ -332,7 +334,7 @@ export function createCareerWorkspace({repository,catalog,quality,matching,train
         delete a.payload;
       }
       w.artifacts=w.artifacts.slice(0,30);const turn=turnFor(record,{status:a.status==='failed'?'failed':'ready',mode:'workspace',message:a.receipt.message,action:briefAction(a)},decision==='cancel'?'取消任务':decision==='retry'?'重试尚未启动的训练任务':'确认执行任务');
-      await repository.write(record);turn.session=repository.metadata(record);return turn;
+      await diagnosticStage('workspace.session_write',()=>repository.write(record));turn.session=repository.metadata(record);return turn;
     });
   }
   async function status(id){
@@ -387,7 +389,7 @@ export function createCareerWorkspace({repository,catalog,quality,matching,train
     if(!['assessment','resume_training','cancel_training'].includes(operation))throw Error('不支持的任务操作');
     return repository.withLock(conversationId,async()=>{const record=await repository.read(conversationId);if(!record)throw Error('会话不存在');
       if(operation!=='assessment'&&!record.state.workspace?.artifacts?.some(a=>a.id===artifactId&&a.kind==='training'))throw Error('此训练任务不属于当前会话');
-      const result=await prepare({operation,keys,artifactId},record.state);const turn=turnFor(record,result,operation==='assessment'?'核验当前列表选中的岗位匹配度':`${labels[operation]}：${result.action?.role||''}`);await repository.write(record);turn.session=repository.metadata(record);return turn;});
+      const result=await prepare({operation,keys,artifactId},record.state);const turn=turnFor(record,result,operation==='assessment'?'核验当前列表选中的岗位匹配度':`${labels[operation]}：${result.action?.role||''}`);await diagnosticStage('workspace.session_write',()=>repository.write(record));turn.session=repository.metadata(record);return turn;});
   }
-  return {run,prepare,propose,decide,status,artifact,profileContext,readSavedMatches:readMatches,profileCatalog:matching?.profileCatalog,prepareMatchingGap:missingMatchingRole};
+  return {run,prepare,propose,decide,status,artifact,profilePanel,profileContext,readSavedMatches:readMatches,profileCatalog:matching?.profileCatalog,prepareMatchingGap:missingMatchingRole};
 }

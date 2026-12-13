@@ -82,6 +82,7 @@ export function routingContext(state={},message=''){
   const memory=contextState(state),domains={};
   const drafts=collectionDraftView(state);
   for(const name of domainNames){const d=memory.domains[name];domains[name]={...d,entries:undefined,summary:undefined};}
+  if(domains.matching&&state.workspace){const w=state.workspace;Object.assign(domains.matching,{profileId:w.profileId||null,profileVersion:w.profileVersion||null,profileBinding:w.profileBinding?.profile_id===w.profileId?clone(w.profileBinding):null,targetRoles:w.profileRoles?.[w.profileId]||[],filters:clone(w.matchingFilters)||{},exclude_filters:clone(w.matchingExcludeFilters)||{}});}
   const entries=domainNames.flatMap(domain=>(memory.domains[domain].entries||[]).slice(-4).map(e=>({...e,domain})));
   const selected=new Set(entries.map(e=>e.id));
   const excluded=domainNames.flatMap(domain=>(memory.domains[domain].entries||[]).filter(e=>!selected.has(e.id)).map(e=>({id:e.id,domain,reason:'outside_routing_window_original_retained'})));

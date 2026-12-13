@@ -28,7 +28,7 @@ async function runGraph(plan,handlers,{signal,controller=new AbortController(),t
       if(item.error){finish(Error(item.error),null,true);return;}
       if(item.done){finish(null,item.done);return;}
       if(!Object.hasOwn(handlers,item.call))throw Error('未知图节点');
-      emit({type:'phase',phase:item.call,message:({select_roles:'正在根据咨询目标选择对应分类器',query_catalog:'正在读取分类器与已发布岗位目录',read_profile:'正在读取当前人才画像',match_jobs:'正在寻找符合目标方向的岗位',verify_jobs:'正在核对岗位要求与个人经历',query_market:'正在补充相关市场数据',validate_plan:'正在核对各子问题的查询范围',check_readiness:'正在检查分类器和岗位数据',check_related_tasks:'正在核对关联采集与训练任务的实时状态',query_metrics:'正在查询已准备的岗位数据',prepare_gap:'正在准备补充数据方案',compose_answer:'正在组织图文回答',validate_evidence:'正在核对图表与文字依据'})[item.call]});
+      emit({type:'phase',phase:item.call,message:((plan.queries?.length&&plan.queries.every(q=>q.metric==='interviews')?{select_roles:'正在核对面经岗位范围',check_readiness:'正在检查已采集的面经资料',query_metrics:'正在召回相关面经原题',compose_answer:'正在整合面试题并安排备考优先级',validate_evidence:'正在核对原题及来源引用'}:{})[item.call]||({select_roles:'正在根据咨询目标选择对应分类器',query_catalog:'正在读取分类器与已发布岗位目录',read_profile:'正在读取当前人才画像',match_jobs:'正在寻找符合目标方向的岗位',verify_jobs:'正在核对岗位要求与个人经历',query_market:'正在补充相关市场数据',validate_plan:'正在核对各子问题的查询范围',check_readiness:'正在检查分类器和岗位数据',check_related_tasks:'正在核对关联采集与训练任务的实时状态',query_metrics:'正在查询已准备的岗位数据',prepare_gap:'正在准备补充数据方案',compose_answer:'正在组织图文回答',validate_evidence:'正在核对图表与文字依据'})[item.call])});
       try{const value=await handlers[item.call](item.payload,{signal});if(!settled)child.stdin.write(JSON.stringify({value})+'\n');}
       catch(error){if(!settled)child.stdin.write(JSON.stringify({error:String(error.message||error)})+'\n');}
     }).catch(error=>finish(error));});

@@ -6,7 +6,7 @@ import {assistantUsage} from './model_usage.mjs';
 import {contextState} from './assistant_context.mjs';
 
 const env={JOB_ASSISTANT_PROVIDER:'deepseek',JOB_ASSISTANT_MODEL:'fixture',JOB_ASSISTANT_API_KEY:'fixture-only'};
-const plan={type:'consultation',relation:'new',plan:{version:2,role:'爬虫/数据采集',followup:false,queries:[{id:'q1',role:'爬虫/数据采集',question:'数据库知识面试题',metric:'count',group:'none',filters:{}}],background:[]}};
+const plan={type:'consultation',relation:'new',plan:{version:2,role:'爬虫/数据采集',followup:false,queries:[{id:'q1',role:'爬虫/数据采集',question:'数据库知识面试题',metric:'interviews',interview:{mode:'role_topic',roles:['爬虫/数据采集'],topic:'数据库知识',quantity:{kind:'default',count:null}}}],background:[]}};
 const good=JSON.stringify(plan),broken=good.replace('}],"background"','},"background"');
 const response=(content,{usage={prompt_tokens:100,completion_tokens:50},finish='stop'}={})=>Response.json({choices:[{message:{content},finish_reason:finish}],usage});
 
@@ -16,7 +16,7 @@ test('missing array delimiter receives one metered repair with identical context
   const body=JSON.parse(init.body);bodies.push(body);assert.deepEqual(body.response_format,{type:'json_object'});
   return response(bodies.length===1?broken:good);
  }});
- assert.equal(bodies.length,2);assert.equal(r.diagnostic.status,'recognized');assert.equal(r.plan.queries[0].role,'爬虫/数据采集');
+ assert.equal(bodies.length,2);assert.equal(r.diagnostic.status,'recognized');assert.equal(r.plan.queries[0].interview.topic,'数据库知识');
  const before=JSON.parse(bodies[0].messages[1].content),after=JSON.parse(bodies[1].messages[1].content);
  const {plan_validation_feedback,...rest}=after;assert.deepEqual(rest,before);assert.equal(plan_validation_feedback.rejected_text,broken);
  assert.equal(plan_validation_feedback.syntax,true);assert.equal(r.diagnostic.plan_repair.error,'intent_invalid_json');
@@ -27,8 +27,8 @@ test('missing array delimiter receives one metered repair with identical context
 
 for(const [name,change] of [
  ['role',p=>{p.plan.queries[0].role='软件实施';}],
- ['topic',p=>{p.plan.queries[0].interview={topic:'网络'};}],
- ['quantity',p=>{p.plan.queries[0].count=20;}],
+ ['topic',p=>{p.plan.queries[0].interview.topic='网络';}],
+ ['quantity',p=>{p.plan.queries[0].interview.quantity={kind:'explicit',count:20};}],
  ['side effect',p=>{p.type='training';p.operation='prepare';p.role='爬虫';}],
  ['filter',p=>{p.plan.queries[0].filters={city:['北京']};}]
 ])test(`syntax repair cannot change ${name}`,async()=>{

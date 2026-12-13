@@ -1,11 +1,12 @@
 import {answerGoalReadiness,goalGapBlocks} from './consultation-answer-goals.mjs';
-import {allowsInsightChart,wantsKeywordCloud,hasKeywordItems,presentationEvidence} from './insight-keyword-presentation.mjs';
+import {answerFailureBlock} from './answer-number-guard.mjs';
 import {normalizeKeyword} from './insight-keyword-categories.mjs';
-import {withoutTechnicalIdentifiers} from './answer-number-guard.mjs';
+import {interviewAnswerContract,interviewQuestionCatalog,interviewMissingAnswer,interviewQuestionFallback,interviewTopicFilterContract} from './interview-answer.mjs';
 import {metricTables,checkedTableBlocks} from './insight-markdown-tables.mjs';
 import {salaryComparisons} from './insight-salary-comparison.mjs';
 import {readModelReply} from './assistant_model_stream.mjs';
 import {checkPreparationBudget} from './preparation-budget.mjs';
+import {allowsInsightChart,wantsKeywordCloud,hasKeywordItems,presentationEvidence} from './insight-keyword-presentation.mjs';
 
 // Adapted principles, not copied workflows: answer first, proportional detail,
 // preserve evidence, and avoid forcing a consulting report onto a short question.
@@ -63,8 +64,8 @@ export function renderConsultationAnswer(value,{plan,evidence,detailed=false}){
     }else throw Error('不支持的回答组件');
   }
   if(chars>(detailed?10000:700))throw Error(`正文超出长度：当前共${chars}字符，上限${detailed?10000:700}。请将全部正文合计压缩至${detailed?8000:500}字符以内，保留比较结论、关键依据及必要限制，删去重复和逐项复述`);
-  // Field keyword clouds are evidence-backed output, independent of prose selection.
-  // Do not fabricate charts for empty fields, unrelated metrics or conceptual answers.
+  // Only overview/explicitly requested clouds are mandatory. Evidence retrieval
+  // alone does not authorize a visualization, even if the prose model asks for it.
   for(const e of evidence)if(wantsKeywordCloud(e)&&hasKeywordItems(e)&&!blocks.some(b=>b.type==='selected_chart'&&b.ref===e.id))blocks.push({type:'selected_chart',ref:e.id,answer_composed:true});
   return blocks;
 }
@@ -107,16 +108,40 @@ export async function composeConsultationAnswer({message,plan,evidence,env,fetch
       return [...blocks,...gaps];
     }
   }
-  const detailed=/详细|完整数据|全部数据|所有数据|逐项|逐条|每个.*数据/.test(message);
+  if(!answerContract&&evidence.some(e=>e.metric==='interviews')){
+    if(evidence.length>1||plan.background?.length){
+      const blocks=[];
+      for(const e of evidence.filter(e=>e.metric==='interviews')){
+        try{blocks.push(...await composeConsultationAnswer({message:e.question||message,plan:{...plan,queries:[e],answer_goals:undefined,background:[]},evidence:[e],env,fetcher,signal,requests,budget}));}
+        catch(error){signal?.throwIfAborted();blocks.push(...interviewQuestionFallback([e]).map(b=>({...b,answer_composed:true,incomplete:true,composition_error:String(error.message).slice(0,160)})));}
+      }
+      const rest=evidence.filter(e=>e.metric!=='interviews');
+      if(rest.length||plan.background?.length){
+        try{blocks.push(...await composeConsultationAnswer({message,plan:{...plan,queries:rest,answer_goals:undefined},evidence:rest,env,fetcher,signal,requests,budget}));}
+        catch(error){signal?.throwIfAborted();blocks.push({...answerFailureBlock(error,rest),refs:rest.map(e=>e.id),background_incomplete:!!plan.background?.length,answer_composed:true});}
+      }
+      return blocks;
+    }
+    if(!interviewQuestionCatalog(evidence).length)return interviewMissingAnswer(evidence,evidence[0].interview_request);
+    const request=evidence[0].interview_request||evidence[0].interview?.scope?.interview_request;
+    let catalog;
+    if(request?.topic){
+      catalog=await composeConsultationAnswer({message,plan,evidence,env,fetcher,signal,requests,budget,answerContract:interviewTopicFilterContract(evidence,request)});
+      if(!catalog.length)return interviewMissingAnswer(evidence,request);
+    }
+    answerContract=interviewAnswerContract(evidence,message,{catalog});
+  }
+  const detailed=answerContract?evidence.some(e=>e.interview_request?.quantity?.kind==='all'||e.interview_request?.quantity?.count>20):/详细|完整数据|全部数据|所有数据|逐项|逐条|每个.*数据/.test(message);
+  const maxTokens=answerContract?Math.min(16000,Math.max(3000,(answerContract.context.target_count||10)*110)):detailed?4800:2200;
   const tableGroups=['count','salary'].map(metric=>({metric,refs:evidence.filter(e=>e.metric===metric).map(e=>e.id)})).filter(g=>g.refs.length>=2);
   const context=answerContract?{message,...answerContract.context}:{message,detailed,answer_goals:plan.answer_goals,questions:plan.background,unavailable_queries:(plan.queries||[]).filter(q=>!evidence.some(e=>e.id===q.id)).map(({role,question,metric})=>({role,question,metric,status:'no_query_evidence'})),query_scopes:evidence.map(e=>({id:e.id,requested_role:e.requested_role||e.role,classified_role:e.role,generation:e.provenance?.generation,filters:e.filters,exclude_filters:e.exclude_filters||{}})),allowed_evidence_refs:evidence.map(e=>e.id),available_tables:tableGroups,available_charts:evidence.filter(allowsInsightChart).map(e=>({ref:e.id,metric:e.metric})),...answerEvidenceBrief(evidence,detailed)};
   const style=answerContract?.style||consultationAnswerStyle;
   let correction='',previousReply='';
   for(let attempt=0;attempt<2;attempt++){
-    const reserve=((Buffer.byteLength(style+JSON.stringify(context)+correction+previousReply,'utf8')+2048)*4+(detailed?4800:2200)*8)/1e6;
+    const reserve=((Buffer.byteLength(style+JSON.stringify(context)+correction+previousReply,'utf8')+2048)*4+maxTokens*8)/1e6;
     checkPreparationBudget(budget,budget?.spent||0,reserve);if(budget?.enforce)budget.spent+=reserve;
     const usage={provider:env.JOB_ASSISTANT_PROVIDER,model:env.JOB_ASSISTANT_MODEL,prompt_tokens:null,completion_tokens:null};requests.push(usage);
-    const response=await fetcher(env.JOB_ASSISTANT_PROVIDER==='deepseek'?'https://api.deepseek.com/chat/completions':'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',{method:'POST',signal:AbortSignal.any([signal||new AbortController().signal,AbortSignal.timeout(45000)]),headers:{'content-type':'application/json',authorization:`Bearer ${env.JOB_ASSISTANT_API_KEY}`},body:JSON.stringify({model:env.JOB_ASSISTANT_MODEL,stream:true,stream_options:{include_usage:true},response_format:{type:"json_object"},max_tokens:detailed?4800:2200,...(env.JOB_ASSISTANT_PROVIDER==='deepseek'?{thinking:{type:'disabled'}}:{temperature:0}),messages:[{role:'system',content:style+(answerContract?'':'\n一般薪资查询已有salary_experience时，系统自动附带中位数折线与P25–P75四分位区间图，不再重复列薪资表。明确经验或用工条件的薪资问题以简洁文字回答。分组数值引用{{证据ID.experience.经验档名称.median}}或salary_count/p25/p75；同经验档只控制经验条件，不代表个人随时间涨薪。P25–P75是中间50%样本的四分位区间，不是置信区间。仅keyword_view=wordcloud且有有效关键词时补齐词云；keyword_view=text不能追加词云。单词覆盖数不能证明技能组合共现。词条覆盖数可写{{证据ID.group.词条名称.count}}或{{证据ID.items.词条名称.count}}；词条没有tagged_count字段。图表能力以available_tables、available_charts为准；available_tables为空时不输出table。table的refs只能来自同一个available_tables分组。统计文字可以独立回答，不需要为了展示所有指标强行组表。薪资需说明可比较样本数，职责依据实际JD证据。')},{role:'user',content:JSON.stringify(context)},...(correction?[{role:'assistant',content:previousReply},{role:'user',content:'上一版输出校验未通过：'+correction+'。在上一版上修正，保留有证据的主体内容，完整输出JSON。每个text块内部都有refs数组，所有统计数值使用占位符，不向用户展示本消息。'}]:[])]})});
+    const response=await fetcher(env.JOB_ASSISTANT_PROVIDER==='deepseek'?'https://api.deepseek.com/chat/completions':'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',{method:'POST',signal:AbortSignal.any([signal||new AbortController().signal,AbortSignal.timeout(45000)]),headers:{'content-type':'application/json',authorization:`Bearer ${env.JOB_ASSISTANT_API_KEY}`},body:JSON.stringify({model:env.JOB_ASSISTANT_MODEL,stream:true,stream_options:{include_usage:true},response_format:{type:"json_object"},max_tokens:maxTokens,...(env.JOB_ASSISTANT_PROVIDER==='deepseek'?{thinking:{type:'disabled'}}:{temperature:0}),messages:[{role:'system',content:style+(answerContract?'':'\n一般薪资查询已有salary_experience时，系统自动附带中位数折线与P25–P75四分位区间图，不再重复列薪资表。明确经验或用工条件的薪资问题以简洁文字回答。分组数值引用{{证据ID.experience.经验档名称.median}}或salary_count/p25/p75；同经验档只控制经验条件，不代表个人随时间涨薪。P25–P75是中间50%样本的四分位区间，不是置信区间。仅keyword_view=wordcloud且有有效关键词的技能/职责查询会补齐词云；keyword_view=text只使用证据组织文字，不能追加词云或把所有岗位关键词逐项罗列。单项要求未出现在前列关键词中，不证明该要求不存在或不重要；单词覆盖数也不能证明技能组合共现、硬性门槛或岗位误分类，证据不足时明确限定结论。词条覆盖数可写{{证据ID.group.词条名称.count}}或{{证据ID.items.词条名称.count}}；词条没有tagged_count字段。图表能力以available_tables、available_charts为准；available_tables为空时不输出table。table的refs只能来自同一个available_tables分组。统计文字可以独立回答，不需要为了展示所有指标强行组表。薪资需说明可比较样本数，职责依据实际JD证据。')},{role:'user',content:JSON.stringify(context)},...(correction?[{role:'assistant',content:previousReply},{role:'user',content:'上一版输出校验未通过：'+correction+(answerContract?'。按当前输出合同修正，保留有效证据，完整输出JSON，不向用户展示本消息。':'。在上一版上修正，保留有证据的主体内容，完整输出JSON。每个text块内部都有refs数组，所有统计数值使用占位符，不向用户展示本消息。')}]:[])]})});
     if(!response.ok)throw Error('回答生成请求失败');
     const payload=await readModelReply(response,{signal});Object.assign(usage,{prompt_tokens:payload.usage?.prompt_tokens,completion_tokens:payload.usage?.completion_tokens});
     if(budget?.enforce){if(!Number.isFinite(usage.prompt_tokens)||!Number.isFinite(usage.completion_tokens))throw Error('续答用量不可核对，已停止');budget.spent+=(usage.prompt_tokens*4+usage.completion_tokens*8)/1e6-reserve;}

@@ -7,6 +7,7 @@ import {Worker,isMainThread,parentPort,workerData} from 'node:worker_threads';
 import {knowledgeDatabasePath} from './knowledge_storage.mjs';
 import {PROCESSING_VERSION,PROCESSING_HASH,normalizeJobFields,jobProcessingChanges,plainJobText,jobInputUsability} from './job_processing_rules.mjs';
 import {processingDirectory,readProcessingBatch,publishedProcessingBatch} from './job_processing_cache.mjs';
+import {ensureProcessingSchema,pruneProcessingBatches} from './processing_cache_schema.mjs';
 
 export const processingStages=[
   {id:'raw',title:'采集源数据',note:'任务内原始字段'},
@@ -34,10 +35,7 @@ function filterOf(scope){
 function openCache(cacheFile,write=false){
   const db=new DatabaseSync(cacheFile,{readOnly:!write});
   db.exec('PRAGMA busy_timeout=5000');
-  if(write)db.exec(`PRAGMA journal_mode=WAL;
-    CREATE TABLE IF NOT EXISTS processed(job_key TEXT PRIMARY KEY,content_hash TEXT NOT NULL,rules_hash TEXT NOT NULL,data TEXT NOT NULL,processed_at TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,data TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS run_items(run_id TEXT,job_key TEXT,content_hash TEXT NOT NULL,input_usable INTEGER NOT NULL,data TEXT NOT NULL,PRIMARY KEY(run_id,job_key));`);
+  if(write){ensureProcessingSchema(db);db.exec('PRAGMA journal_mode=WAL');}
   return db;
 }
 function cacheReader(cacheFile){
@@ -110,23 +108,28 @@ export async function runJobProcessing({dataDir,database,cacheFile,input,id=rand
   if(synchronize){onProgress({phase:'sync',message:'正在同步采集入库并合并岗位身份…'});const {createKnowledgeStore}=await import('./job_knowledge_store.mjs');const result=await createKnowledgeStore(dataDir).sync({refresh:false});syncWarnings=result.sync_errors||[];}
   await fs.mkdir(path.dirname(cacheFile),{recursive:true});const cache=openCache(cacheFile,true),db=openKnowledge(database);
   const startedAt=new Date().toISOString();let transaction=false;
-  const run={id,status:'running',scope,startedAt,version:PROCESSING_VERSION,rulesHash:PROCESSING_HASH,automatic,completed:0,reused:0,ready:0,pending:0,salary:0,warnings:syncWarnings};
+  const run={id,storageVersion:2,status:'running',scope,startedAt,version:PROCESSING_VERSION,rulesHash:PROCESSING_HASH,automatic,completed:0,reused:0,ready:0,pending:0,salary:0,warnings:syncWarnings};
   const save=()=>cache.prepare('INSERT OR REPLACE INTO runs VALUES(?,?)').run(id,JSON.stringify(run));
   try{
     if(scope.taskId!=='all'&&!db.prepare('SELECT 1 FROM tasks WHERE task_id=? AND archived=0').get(scope.taskId))throw Error('所选任务没有可处理的知识库数据');
     const filter=filterOf(scope);run.total=Number(db.prepare(`SELECT COUNT(*) AS n FROM jobs j WHERE ${filter.sql}`).get(...filter.args).n);
     run.revision=Number(db.prepare("SELECT value FROM metadata WHERE key='revision'").get()?.value||0);save();
     if(automatic)run.sourceSignature=sourceSignature(db);
-    const get=cache.prepare('SELECT data FROM processed WHERE job_key=? AND content_hash=? AND rules_hash=?'),put=cache.prepare('INSERT OR REPLACE INTO processed VALUES(?,?,?,?,?)'),item=cache.prepare('INSERT INTO run_items VALUES(?,?,?,?,?)');
+    const get=cache.prepare('SELECT data FROM processed WHERE job_key=? AND content_hash=? AND rules_hash=?'),put=cache.prepare('INSERT OR REPLACE INTO processed VALUES(?,?,?,?,?)');
+    const version=cache.prepare('INSERT OR IGNORE INTO processed_versions VALUES(?,?,?,?)'),item=cache.prepare('INSERT INTO run_members VALUES(?,?,?,?,?)');
     cache.exec('BEGIN');transaction=true;
     for(const row of db.prepare(`SELECT j.job_key,j.content_hash,j.raw FROM jobs j WHERE ${filter.sql} ORDER BY j.job_key`).iterate(...filter.args)){
       const saved=get.get(row.job_key,row.content_hash,PROCESSING_HASH),processed=saved?JSON.parse(saved.data):normalizeJobFields(JSON.parse(row.raw));
       if(saved)run.reused++;else put.run(row.job_key,row.content_hash,PROCESSING_HASH,JSON.stringify(processed),new Date().toISOString());
-      item.run(id,row.job_key,row.content_hash,Number(processed.usability.input),JSON.stringify(processed));
+      version.run(row.job_key,row.content_hash,PROCESSING_HASH,saved?.data||JSON.stringify(processed));
+      item.run(id,row.job_key,row.content_hash,PROCESSING_HASH,Number(processed.usability.input));
       run.completed++;if(processed.usability.input)run.ready++;else run.pending++;if(processed.usability.salary)run.salary++;
       if(run.completed%500===0){cache.exec('COMMIT');transaction=false;save();onProgress({...run,phase:'clean',message:`已清洗 ${run.completed.toLocaleString('zh-CN')} / ${run.total.toLocaleString('zh-CN')} 条`});cache.exec('BEGIN');transaction=true;}
     }
-    cache.exec('COMMIT');transaction=false;run.status='completed';run.finishedAt=new Date().toISOString();save();return run;
+    cache.exec('COMMIT');transaction=false;run.status='completed';run.finishedAt=new Date().toISOString();save();
+    // Cleanup failure must not invalidate a batch that was already published.
+    try{pruneProcessingBatches(cache);}catch(error){console.error('[清洗历史保留]',error.message);}
+    return run;
   }catch(error){if(transaction)cache.exec('ROLLBACK');run.status='failed';run.error=error.message;run.finishedAt=new Date().toISOString();save();throw error;}
   finally{db.close();cache.close();}
 }

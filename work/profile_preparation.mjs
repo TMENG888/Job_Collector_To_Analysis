@@ -1,3 +1,5 @@
+import {bindConsultationProfile,currentProfileBinding} from './profile_binding.mjs';
+import {isUserProfile,latestProfileChoices,profileChoiceMessage} from './profile_choices.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -7,13 +9,9 @@ import {writeJsonAtomic} from './collector_storage.mjs';
 import {redactMatchingResume,validateMatchingProfile,matchingProfilePrompt,exactSourceQuote} from './resume_matching_contract.mjs';
 import {redactProfileMessage} from './resume_matching_memory.mjs';
 import {hasProfileSkill} from './profile_edit_contract.mjs';
+import {resolveProfileReference} from './profile_reference.mjs';
 import {chooseProfilePolicy,qualificationsChanged,explicitPolicyChange,mentionedPolicyFields,policySummary,policyPreview,policyQuery,validateSavedProfilePolicy} from './profile_matching_policy.mjs';
 const zero=()=>({input:0,output:0,requests:0,estimate:0,unknown:0});
-export function profileReferenceCandidates(profiles,reference){
- const named=profiles.filter(p=>p.name===reference||p.name.includes(reference)||reference.includes(p.name));
- if(named.length)return named;
- return profiles.filter(p=>p.target_role&&p.target_role.split(/[\/、]/).some(label=>label.length>1&&reference.includes(label)));
-}
 export function profileEvidenceFeedback(value,pool,error){
  const invalid=[];for(const field of ['skills','projects','business_experience'])for(const [index,item] of (Array.isArray(value?.[field])?value[field]:[]).entries())if(!exactSourceQuote(pool,item.evidence))invalid.push({field,index,name:item.name,evidence:item.evidence});
  return {error,invalid_evidence:invalid,instruction:'仅修正这些证据字段为evidence_pool中的一段连续原文。不得跨文件或跨标题拼接，不得省略中间文字。可选较短的代表性原文；保留已核实的技能和职责，原始资料会完整保存。'};
@@ -35,26 +33,35 @@ export function createProfilePreparation({directory,dataDir,modelFactory,legacy,
    await library.create({name:entry.role+'版',role:entry.role,profile:p.profile,message:'接入原有成功画像',sources:[{kind:'legacy',run_id:p.baseRunId,version:p.version}],legacySession:entry.sessionId});
   }})().catch(e=>{migrating=null;throw e;});return migrating;
  }
- async function catalog(){await migrate();return library.list();}
- async function prepare({state,selection={},body,role='',requests=[],ifMissingSkill,signal,requestId=randomUUID()}){
+ async function catalog(){await migrate();return (await library.list()).filter(isUserProfile);}
+ async function prepare({state,selection={},body,referenceMessage=body.message,role='',requests=[],ifMissingSkill,signal,requestId=randomUUID()}){
   const w=state.workspace??={},steps=[];let usage=zero(),current=null;
   const profiles=await catalog();
   if(!w.profileId&&w.matchingId){const session=await legacy.session(w.matchingId).catch(()=>null),old=profiles.find(p=>p.legacy_session===session);if(old){w.profileId=old.profile_id;w.profileVersion=old.current_version;}}
-  if(selection.action==='list')return {status:'ready',profiles,steps:[{tool:'list_profiles',status:'completed',count:profiles.length}],usage,message:profiles.length?`目前保存了 ${profiles.length} 份画像：\n\n| 名称 | 目标方向 | 当前版本 | 更新时间（北京时间） |\n| --- | --- | --- | --- |\n`+profiles.map(p=>`| ${p.name.replace(/\|/g,'／')} | ${p.target_role||'未指定'} | v${p.versions.find(v=>v.version===p.current_version).revision} | ${new Date(p.updated_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})} |`).join('\n'):'目前还没有保存的人才画像。'};
+  if(selection.action==='list'){const choices=latestProfileChoices(profiles);return {status:'ready',profiles:choices,steps:[{tool:'list_profiles',status:'completed',count:choices.length}],usage,message:profileChoiceMessage(choices,{list:true})};}
   let action=selection.action||'auto',id=selection.profile_id,version=selection.version||'current';
-  const reference=selection.reference?.trim();
+  let reference=selection.reference?.trim();
+  if(action!=='create'&&id&&!profiles.some(p=>p.profile_id===id))throw Error('所选画像不属于当前画像目录');
+  if(profiles.length&&action!=='create'&&(reference||body.resume==null&&['auto','select','read'].includes(action))){
+   const model=modelFactory({dataDir,runtimeDir:path.join(directory,'profile-preparations',requestId,'reference')});
+   try{
+    const resolved=await resolveProfileReference(model,{message:redactProfileMessage(referenceMessage),profiles,currentId:profiles.some(p=>p.profile_id===w.profileId)?w.profileId:null,binding:currentProfileBinding(state,profiles),reference,selectedId:id,signal});
+    steps.push({tool:'resolve_profile_reference',status:resolved.kind==='missing'||resolved.kind==='ambiguous'?'clarification':'completed',resolution:resolved.kind,reference:resolved.reference,profile_ids:resolved.profile_ids});
+    usage=(await model.status()).usage;
+    if(resolved.kind==='missing')return {status:'clarification',usage,steps,message:'没有找到你指定的简历。请上传该简历，或补充技能、经历和学历等个人信息。'};
+    if(resolved.kind==='ambiguous'){
+      const candidates=profiles.filter(p=>resolved.profile_ids.includes(p.profile_id));
+      return {status:'clarification',usage,steps,candidates,message:profileChoiceMessage(candidates)};
+    }
+    if(resolved.kind==='matched'){id=resolved.profile_ids[0];reference=undefined;}
+   }catch(error){if(signal?.aborted)throw error;usage=(await model.status()).usage;return {status:'clarification',usage,steps:[...steps,{tool:'resolve_profile_reference',status:'failed',error:error.message}],message:'暂时无法核实你指定的简历，请选择已有资料或重新上传。'};}
+  }
   if(action!=='create'){
    if(id&&!profiles.some(p=>p.profile_id===id))throw Error('所选画像不属于当前画像目录');
-   const referenced=reference?profileReferenceCandidates(profiles,reference):[];
-   if(reference&&referenced.length>1)return {status:'clarification',candidates:referenced,usage,steps:[{tool:'resolve_profile',status:'clarification'}],message:'这次要用哪份画像？'+referenced.map(p=>p.name).join('、')+'。'};
-   if(id&&referenced.length===1&&referenced[0].profile_id!==id)throw Error('所选画像ID与名称不一致，尚未执行');
-   if(!id&&reference){const candidates=referenced;
-    if(candidates.length===1)id=candidates[0].profile_id;
-    else return {status:'clarification',candidates:candidates.length?candidates:profiles,usage,steps:[{tool:'resolve_profile',status:'clarification'}],message:'这次要用哪份画像？'+(candidates.length?candidates:profiles).map(p=>p.name).join('、')+'。'};
-   }
-   id??=w.profileId;
+   if(reference&&!profiles.length)return {status:'clarification',usage,steps:[...steps,{tool:'resolve_profile',status:'clarification',reason:'reference_missing'}],message:'没有找到你指定的简历。请上传该简历，或补充技能、经历和学历等个人信息。'};
+   id??=profiles.some(p=>p.profile_id===w.profileId)?w.profileId:undefined;
    if(!id&&profiles.length===1&&body.resume==null)id=profiles[0].profile_id;
-   if(!id&&profiles.length>1&&body.resume==null)return {status:'clarification',candidates:profiles,usage,steps:[{tool:'resolve_profile',status:'clarification'}],message:'这次要用哪份画像？'+profiles.map(p=>p.name).join('、')+'。'};
+   if(!id&&profiles.length>1&&body.resume==null)return {status:'clarification',candidates:latestProfileChoices(profiles),usage,steps:[{tool:'resolve_profile',status:'clarification'}],message:profileChoiceMessage(latestProfileChoices(profiles))};
    if(id){current=await library.get(id,version);steps.push({tool:'read_profile',status:'completed',profile_id:id,version:current.version});}
   }
   const message=redactProfileMessage(body.message),documents=body.resume!=null?redactMatchingResume(body.resume,body.filename||'',{minLength:1,maxLength:60000}):'';
@@ -124,8 +131,8 @@ export function createProfilePreparation({directory,dataDir,modelFactory,legacy,
     await writeJsonAtomic(path.join(dir,'result.json'),{status:'completed',profile_id:current.profile_id,version:current.version,usage});
    }catch(e){usage=(await model.status()).usage;steps.push({tool:action+'_profile',status:'failed',error:e.message});return {status:'failed',current,usage,steps,message:`本轮新材料尚未生效：${e.message}。${current?'原有效画像保留，未按旧画像继续匹配。':'尚未建立画像，未开始匹配。'}`};}
   }
-  w.profileId=current.profile_id;w.profileVersion=current.version;w.profileVersionMode=version==='current'?'current':'pinned';
-  return {status:'ready',current,usage,steps,message:`已${action==='create'?'新建':action==='replace'?'替换':action==='merge'||action==='update'?'更新':'选用'}「${current.name}」v${current.revision}。${current.version!==current.current_version?'本次使用历史版本，当前版本未改变。':''}`,changed:['create','replace','merge','update'].includes(action)};
+  if(action!=='read')bindConsultationProfile(state,current,{source:'conversation',versionMode:version==='current'?'current':'pinned'});
+  return {status:'ready',current,usage,steps,message:`已${action==='read'?'读取':action==='create'?'新建':action==='replace'?'替换':action==='merge'||action==='update'?'更新':'选用'}「${current.name}」v${current.revision}。${current.version!==current.current_version?'本次使用历史版本，当前版本未改变。':''}`,changed:['create','replace','merge','update'].includes(action)};
  }
  async function commitDraft(draft){
   if(profileHash(draft.candidate)!==draft.candidate_hash)throw Error('修改草稿校验失败，未保存');

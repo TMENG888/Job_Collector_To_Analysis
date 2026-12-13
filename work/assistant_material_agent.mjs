@@ -9,12 +9,12 @@ const prompt=`根据用户需求与本轮实际取得的文件目录/正文，�
 export function createMaterialAgent({store,repository,modelFactory}){
  const gate=createNodeServiceGate({materials:['materials.search','materials.get'],answer:['model.request']});
  const scoped=gate.service('materials',store);
- return {async run(body,semantic,{signal}={}){
+ return {async run(body,semantic,{signal,lockedRecord=null}={}){
   if(!semantic?.materials)return null;
   if(!repository)throw Error('资料查询需要本机会话存储');
   const id=body.conversationId||randomUUID(),started=Date.now();
-  return repository.withLock(id,async()=>{
-   let record=await repository.read(id);if(body.conversationId&&!record)throw Error('会话不存在');record||={id,title:String(body.message).slice(0,48),created:started,state:{},turns:[],updated:started};
+  const execute=async()=>{
+   let record=lockedRecord||await repository.read(id);if(body.conversationId&&!record)throw Error('会话不存在');record||={id,title:String(body.message).slice(0,48),created:started,state:{},turns:[],updated:started};
    if(semantic.snapshotUpdated!==undefined&&record.updated!==semantic.snapshotUpdated)throw Error('会话已更新，请重新查询');
    if(body.editTurnId!==undefined)record=reviseConversation(record,body);
    const read=async id=>{let doc;await traceOperation('read_material',{id},async()=>{doc=await scoped.get(id);return {id,characters:doc.characters};},{runType:'tool'});return doc;};
@@ -48,6 +48,7 @@ export function createMaterialAgent({store,repository,modelFactory}){
    record.updated=Date.now();record.state.materialContext={ids:documents.map(d=>d.id),query:p.query,offset:p.offset};
    record.state.history=[...(record.state.history||[]),{role:'user',text:body.message},{role:'assistant',text:answer}].slice(-12);record.turns.push({message:body.message,attachments:attachmentMetadata(body.attachments),turn,at:record.updated,context:conversationSnapshot(record.state)});
    await repository.write(record);turn.session=repository.metadata(record);return turn;
-  });
+  };
+  return lockedRecord?execute():repository.withLock(id,execute);
  }};
 }

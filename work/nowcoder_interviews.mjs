@@ -7,6 +7,7 @@ import {createPoliteHttpClient} from './polite_http_client.mjs';
 import {withAccountLock} from './collection_concurrency.mjs';
 import {analyzeInterviewPosts} from './interview_influence.mjs';
 import {channelErrorDiagnostic} from './channel_collection_diagnostics.mjs';
+import {deduplicateInterviewCorpus} from './interview-dedup.mjs';
 
 const base='https://gw-c.nowcoder.com';
 const failure=(message,code='nowcoder_contract')=>Object.assign(Error(message),{code,stopChannel:true});
@@ -132,16 +133,7 @@ export async function readInterviewSnapshot(task,{includePosts=false,now=Date.no
   return {task_id:task.id,status:await readInterviewSnapshot(task),model:result.model,total:result.rows.length,rawCount:saved?.posts?.length||0,duplicateCount:(saved?.posts?.length||0)-unique.length,offset,limit,posts:result.rows.slice(offset,offset+limit),scope:'同一任务岗位搜索范围；搜索相关不等于已人工确认同岗',ranking_at:new Date(now).toISOString()};
 }
 export function deduplicateInterviewPosts(posts){
-  const groups=new Map();
-  for(const post of posts){
-    const key=post.content_status==='detail'&&post.content?.length>=80?JSON.stringify([post.role_key,post.title,post.content_hash]):post.id;
-    if(!groups.has(key))groups.set(key,[]);groups.get(key).push(post);
-  }
-  return [...groups.values()].map(group=>{
-    const timestamp=post=>Number.isFinite(Date.parse(post.created_at))?Date.parse(post.created_at):Infinity;
-    group.sort((a,b)=>timestamp(a)-timestamp(b)||a.id.localeCompare(b.id));
-    return {...group[0],duplicate_ids:group.slice(1).map(x=>x.id)};
-  });
+  return deduplicateInterviewCorpus(posts);
 }
 export async function collectNowcoderInterviews({taskId,outputDir,settings,request,onEvent=()=>{},shouldStop=()=>false,retryBlocked=false,rateDir}){
   const cfg=interviewSettings(settings),paths=interviewPaths(outputDir);
@@ -156,9 +148,9 @@ export async function collectNowcoderInterviews({taskId,outputDir,settings,reque
     const posts=new Map(state.posts.map(x=>[x.id,x]));
     let requests=0,phase='search',currentKeyword='',reason='',stopped=false;
     const persist=async(status,extra={})=>{
-      state={...state,posts:[...posts.values()],updated_at:new Date().toISOString()};
+      state={...state,posts:deduplicateInterviewPosts([...posts.values()]),updated_at:new Date().toISOString(),dedup_version:'body-before-storage-v1'};
       await writeJsonAtomic(paths.checkpoint,state);
-      const snapshot={task_id:taskId,pid:process.pid,enabled:true,status,phase,currentKeyword,candidates:posts.size,details:[...posts.values()].filter(x=>x.content_status==='detail').length,pages:Object.values(state.queries).reduce((s,q)=>s+(q.pages||0),0),requests:state.requests,roundRequests:requests,reason,updated_at:state.updated_at,settings:cfg,searchContractVersion,recoveryRetries:Number(state.recoveryRetries||0),recoverable:state.blocked?isTransientFailureCode(state.blocked.code):false,...extra};
+      const snapshot={task_id:taskId,pid:process.pid,enabled:true,status,phase,currentKeyword,candidates:state.posts.length,details:state.posts.filter(x=>x.content_status==='detail').length,pages:Object.values(state.queries).reduce((s,q)=>s+(q.pages||0),0),requests:state.requests,roundRequests:requests,reason,updated_at:state.updated_at,settings:cfg,searchContractVersion,recoveryRetries:Number(state.recoveryRetries||0),recoverable:state.blocked?isTransientFailureCode(state.blocked.code):false,...extra};
       await writeJsonAtomic(paths.status,snapshot);
       return snapshot;
     };
@@ -209,16 +201,16 @@ export async function collectNowcoderInterviews({taskId,outputDir,settings,reque
         const consume=()=>{
           const remaining=[];
           for(const post of q.pending||[]){
-            const existing=posts.get(post.id);
+            const existing=posts.get(post.id)||[...posts.values()].find(p=>p.duplicate_ids?.includes(post.id));
             if(existing)existing.query_keywords=[...new Set([...existing.query_keywords,keyword])];
-            else if(cfg.maxPosts===null||posts.size<cfg.maxPosts)posts.set(post.id,post);
+            else if(cfg.maxPosts===null||deduplicateInterviewPosts([...posts.values()]).length<cfg.maxPosts)posts.set(post.id,post);
             else remaining.push(post);
           }
           q.pending=remaining;
         };
         consume();await persist('running');
         for(const post of posts.values())if(post.content_status!=='detail')await detail(post);
-        while(!q.completed&&(cfg.maxPosts===null||posts.size<cfg.maxPosts)){
+        while(!q.completed&&(cfg.maxPosts===null||deduplicateInterviewPosts([...posts.values()]).length<cfg.maxPosts)){
           phase='search';await persist('running');
           const data=parseInterviewSearch(await get('/api/sparta/pc/search',{method:'POST',body:JSON.stringify({type:'all',query:keyword,page:q.nextPage,tag:[{id:818,name:'面经'}],order:1,gioParams:{}})}));
           const pagePosts=data.records.map(record=>normalizeInterview(record,{keyword,roleKey:cfg.roleKey})).filter(Boolean);

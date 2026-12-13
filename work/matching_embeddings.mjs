@@ -1,3 +1,4 @@
+import { qwenServiceOrigin } from './qwen-service-origin.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -6,7 +7,7 @@ import {classifierCredentials} from './insight-supervised.mjs';
 import {writeJsonAtomic} from './collector_storage.mjs';
 
 export const embeddingModel='qwen3.7-text-embedding-flash';
-export const embeddingEndpoint='https://llm-w9jb83fq7jia0ok4.cn-beijing.maas.aliyuncs.com/api/v1/services/embeddings/text-embedding/text-embedding';
+export const embeddingEndpoint=qwenServiceOrigin + '/api/v1/services/embeddings/text-embedding/text-embedding';
 export const embeddingInputPrice=.125;
 export function validateEmbeddingResponse(payload,count){
   const rows=payload?.output?.embeddings;

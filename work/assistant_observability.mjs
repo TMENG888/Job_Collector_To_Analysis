@@ -1,3 +1,4 @@
+import {diagnosticStage,diagnosedRequest,diagnosticRequestId} from './assistant_diagnostics.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {AsyncLocalStorage} from 'node:async_hooks';
@@ -49,7 +50,7 @@ function clientFor(c){
   return client;
 }
 export function currentTraceHeaders(){try{return getCurrentRunTree().toHeaders();}catch{return null;}}
-export async function traceOperation(name,inputs,operation,{runType='chain',metadata={}}={}){
+async function tracedOperation(name,inputs,operation,{runType='chain',metadata={}}={}){
   const c=requests.getStore()?.config||await tracingConfig();
   if(!c.enabled)return operation();
   let wrapped,started=false,result,businessError;
@@ -68,10 +69,10 @@ export function observeRequest(body){
   try{const tree=getCurrentRunTree();tree.extra={...tree.extra,metadata:{...tree.extra?.metadata,...(session?{thread_id:session,session_id:session}:{}),request_id:ctx.requestId}};}catch{}
 }
 export function observeResponse(value){const ctx=requests.getStore();if(!ctx)return;ctx.output=scrubTrace(value);if(value?.conversationId){ctx.inputs.conversation_id=value.conversationId;try{const tree=getCurrentRunTree();tree.extra={...tree.extra,metadata:{...tree.extra?.metadata,thread_id:value.conversationId,session_id:value.conversationId}};}catch{}}}
-export function observedHandler(handler){return async(req,res,pathname)=>{
+function tracedHandler(handler){return async(req,res,pathname)=>{
   if(req.method!=='POST'||pathname!=='/api/assistant/chat')return handler(req,res,pathname);
   const config=await tracingConfig();if(!config.enabled)return handler(req,res,pathname);
-  const ctx={config,requestId:randomUUID(),inputs:{},output:null};
+  const ctx={config,requestId:diagnosticRequestId()||randomUUID(),inputs:{},output:null};
   return requests.run(ctx,()=>traceable(async()=>{
     const handled=await handler(req,res,pathname);
     return {handled,http_status:res.statusCode,turn:ctx.output};
@@ -83,3 +84,6 @@ export function observedHandler(handler){return async(req,res,pathname)=>{
   }})().then(result=>result.handled));
 };}
 export async function flushTracing(){if(client)await client.awaitPendingTraceBatches();}
+
+export function traceOperation(name,inputs,operation,options){return diagnosticStage(name,()=>tracedOperation(name,inputs,operation,options));}
+export function observedHandler(handler){const traced=tracedHandler(handler);return (req,res,pathname)=>req.method==='POST'&&pathname==='/api/assistant/chat'?diagnosedRequest(res,()=>traced(req,res,pathname)):traced(req,res,pathname);}

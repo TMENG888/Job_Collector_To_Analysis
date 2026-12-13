@@ -794,6 +794,7 @@ body.assistant-chat-page .sidebar-note > div { display:none; }
 .assistant-live-tools li::before { content:'✓'; position:absolute; left:-7px; top:8px; width:13px; height:15px; background:#f7faf8; color:#348571; font-size:11px; text-align:center; }
 .assistant-live-tools li[data-state=running]::before { content:'•'; color:#4f9b82; animation:assistant-wait .8s ease-in-out infinite alternate; }
 .assistant-live-tools li[data-state=failed]::before { content:'!'; color:#b27636; }
+.assistant-live-tools li[data-state=blocked]::before,.assistant-live-tools li[data-state=skipped]::before { content:'−'; color:var(--muted); }
 .assistant-live-run[data-state=completed]>summary::before { content:'✓'; border:0; animation:none; color:#33836b; }
 .assistant-live-run[data-state=failed]>summary::before { content:'!'; border:0; animation:none; color:#b27636; }
 .assistant-run-summary { margin-top:14px; border-top:1px solid #e5ede8; padding-top:10px; }

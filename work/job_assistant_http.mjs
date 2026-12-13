@@ -1,3 +1,4 @@
+import {diagnosticStage} from './assistant_diagnostics.mjs';
 import {employmentTags} from '../job_collector_ui/public/job-dimensions.js';
 import {refreshPreparationTurns} from './consultation-preparation.mjs';
 import {userTaskPolicy} from './assistant_user_tasks.mjs';
@@ -19,6 +20,8 @@ import {createMaterialStore} from './assistant_materials.mjs';
 import {createMaterialPreview} from './material_preview.mjs';
 import {createMaterialAgent} from './assistant_material_agent.mjs';
 import {createRecruiterModel} from './job-recruiter-model.mjs';
+import {prepareRequestInput} from './assistant_request_input.mjs';
+import {createRequestPipeline} from './assistant_request_pipeline.mjs';
 function json(res,status,value){observeResponse(value);res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});res.end(JSON.stringify(value));}
 export function createAssistantHandler(store,credentials=null,chatOptions={}){
   const materialDirectory=chatOptions.materialDirectory||(chatOptions.attachmentUsageDir?path.join(path.dirname(chatOptions.attachmentUsageDir),'materials'):null);
@@ -28,6 +31,15 @@ export function createAssistantHandler(store,credentials=null,chatOptions={}){
   chatOptions={...chatOptions,materialStore};
   let active=0;
   const chat=createChatAgent({getModel:()=>credentials?credentials.load():Promise.resolve(process.env),candidateSearch:store.searchCandidates?.bind(store),loadComparisonIndex:store.load?.bind(store),...chatOptions});
+  const requestPipeline=createRequestPipeline({repository:chatOptions.repository,dispatch:async(body,semantic,options)=>{
+    if(semantic.reference)return chat.recallRecognized(body,semantic,options);
+    if(semantic.materials)return materialAgent?.run(body,semantic,options);
+    if(semantic.career_plan||chatOptions.mixedAgent?.accepts?.(semantic))return chatOptions.mixedAgent?.run(body,semantic,options);
+    if(semantic.workspace_operation)return chatOptions.workspace?.run(body,semantic,options);
+    if(semantic.plan||semantic.consultation_status||semantic.scope_choice)return chatOptions.insightAgent?.run(body,semantic,options);
+    if(semantic.route==='collection')return chat.runRecognized(collectionOnlyIndex,{...body,useModel:true},semantic,options.signal,options.emit,true);
+    return null;
+  }});
   const interviewMetadata=async()=>{try{return chatOptions.interviewStore?await chatOptions.interviewStore.metadata():{posts:0,available:false};}catch{return {posts:0,available:false,warning:'面经目录读取失败，不代表空库'};}};
   const unavailableIndex=error=>{
     console.error('[assistant-index-unavailable]',JSON.stringify({code:error.code||'ASSISTANT_INDEX_LOAD_FAILED',message:String(error.message||'岗位索引加载失败').slice(0,500)}));
@@ -39,7 +51,7 @@ export function createAssistantHandler(store,credentials=null,chatOptions={}){
   }catch(error){if(options.signal?.aborted)throw options.signal.reason;if(chatOptions.interviewStore&&isInterviewQuestion(body.message))return unavailableIndex(error);throw error;}};
   const handler=async(req,res,pathname)=>{
     if(pathname==='/api/assistant/observability'&&req.method==='GET'){json(res,200,await tracingStatus());return true;}
-    if(!['/api/assistant/material/preview','/api/assistant/material/preview/file','/api/assistant/materials','/api/assistant/material','/api/assistant/material/file','/api/assistant/context','/api/assistant/ask','/api/assistant/model','/api/assistant/chat','/api/assistant/action','/api/assistant/reset','/api/assistant/attachment','/api/assistant/sessions','/api/assistant/session','/api/assistant/snapshot','/api/assistant/workspace','/api/assistant/workspace/action','/api/assistant/workspace/artifact','/api/assistant/workspace/prepare','/api/assistant/continuation','/api/assistant/preparation'].includes(pathname))return false;
+    if(!['/api/assistant/material/preview','/api/assistant/material/preview/file','/api/assistant/materials','/api/assistant/material','/api/assistant/material/file','/api/assistant/context','/api/assistant/ask','/api/assistant/model','/api/assistant/chat','/api/assistant/action','/api/assistant/reset','/api/assistant/attachment','/api/assistant/sessions','/api/assistant/session','/api/assistant/snapshot','/api/assistant/workspace','/api/assistant/workspace/profiles','/api/assistant/workspace/action','/api/assistant/workspace/artifact','/api/assistant/workspace/prepare','/api/assistant/continuation','/api/assistant/preparation'].includes(pathname))return false;
     const budget=['/api/assistant/context','/api/assistant/ask','/api/assistant/chat'].includes(pathname)?requestBudget(res,chatOptions.requestTimeoutMs??(pathname==='/api/assistant/chat'?300000:180000)):null;
     const wait=operation=>budget?budget.wait(operation):Promise.resolve().then(operation);
     try{
@@ -90,10 +102,22 @@ export function createAssistantHandler(store,credentials=null,chatOptions={}){
       if(pathname.startsWith('/api/assistant/workspace')){
         if(req.headers['sec-fetch-site']==='cross-site'){json(res,403,{error:'仅允许本机工作台访问'});return true;}
         if(!chatOptions.workspace)throw Error('当前服务尚未加载会话工作台');
+        if(req.method==='GET'&&pathname.endsWith('/profiles')){
+          const q=new URL(req.url,'http://localhost').searchParams;
+          const data=await chatOptions.workspace.profilePanel.view({conversationId:q.get('conversationId'),profileId:q.get('profileId')||undefined,version:q.get('version')||undefined});
+          res.writeHead(200,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});res.end(JSON.stringify(data));return true;
+        }
         if(req.method==='GET'&&pathname==='/api/assistant/workspace'){json(res,200,await chatOptions.workspace.status(new URL(req.url,'http://localhost').searchParams.get('conversationId')));return true;}
         if(req.method!=='POST'||!String(req.headers['content-type']||'').startsWith('application/json')){json(res,405,{error:'请求方法不支持'});return true;}
         let size=0;const chunks=[];for await(const c of req){size+=c.length;if(size>16384)throw Error('请求体过大');chunks.push(c);}const body=JSON.parse(Buffer.concat(chunks));
-        if(pathname.endsWith('/artifact'))json(res,200,await chatOptions.workspace.artifact(body));
+        if(pathname.endsWith('/profiles')){
+          if(!body||Object.keys(body).some(k=>!['conversationId','profileId','action','baseVersion','message'].includes(k)))throw Error('画像操作参数无效');
+          if(body.action==='select')json(res,200,await chatOptions.workspace.profilePanel.select(body));
+          else if(body.action==='delete')json(res,200,await chatOptions.workspace.profilePanel.remove(body));
+          else if(body.action==='edit'&&chatOptions.mixedAgent)json(res,200,await chatOptions.workspace.profilePanel.edit(body,(...args)=>chatOptions.mixedAgent.run(...args)));
+          else throw Error('不支持的画像操作');
+        }
+        else if(pathname.endsWith('/artifact'))json(res,200,await chatOptions.workspace.artifact(body));
         else if(pathname.endsWith('/prepare'))json(res,200,await chatOptions.workspace.propose(body));
         else if(pathname.endsWith('/action'))json(res,200,(await chatOptions.mixedAgent?.decide?.(body))??await chatOptions.workspace.decide(body));
         else throw Error('工作台操作无效');return true;
@@ -148,25 +172,32 @@ export function createAssistantHandler(store,credentials=null,chatOptions={}){
       try{
         if(pathname.endsWith('/attachment')){const parsed=await extractResumeAttachment(body,{credentials,usageDirectory:chatOptions.attachmentUsageDir});const material=materialStore?await materialStore.save(body,parsed):null;json(res,200,{...parsed,...(material?{material}:{})});return true;}
         if(pathname.endsWith('/action')){json(res,200,await chat.action(body));return true;}
+        if(pathname.endsWith('/chat')&&chatOptions.intentRecognition){
+          const streaming=String(req.headers.accept||'').includes('text/event-stream');let heartbeat;
+          const emit=event=>{if(streaming&&!res.destroyed&&!res.writableEnded)res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);};
+          if(streaming){res.writeHead(200,{'content-type':'text/event-stream; charset=utf-8','cache-control':'no-cache, no-transform'});res.flushHeaders();heartbeat=setInterval(()=>{if(!res.destroyed&&!res.writableEnded)res.write(': heartbeat\n\n');},10000);heartbeat.unref();}
+          try{
+            emit({type:'phase',phase:'routing',message:'已接收请求，正在读取本轮资料并理解全部需求'});
+            body=await wait(()=>diagnosticStage('request.input',()=>prepareRequestInput(body,materialStore,{repository:chatOptions.repository})));
+            body=await wait(()=>diagnosticStage('request.prepare_intent',()=>chat.prepareIntent(body,budget.signal,emit)));
+            const turn=await wait(()=>diagnosticStage('request.semantic_pipeline',()=>requestPipeline(body,chat.semanticIntent(body),{signal:budget.signal,emit})));
+            observeResponse(turn);if(streaming)emit({type:'done',turn});else json(res,200,turn);
+          }catch(error){if(streaming){observeResponse({error:error.message});emit({type:'error',message:String(storageError(error).message).slice(0,300)});}else throw error;}
+          finally{clearInterval(heartbeat);if(streaming&&!res.destroyed)res.end();}
+          return true;
+        }
         if(pathname.endsWith('/chat')&&materialStore&&Array.isArray(body.attachments)){
           if(body.attachments.length>8)throw Error('附件数量超过限制');
-          body.attachments=await Promise.all(body.attachments.map(async a=>{if(!a.materialId)return a;const d=await materialStore.get(a.materialId);return {...a,name:d.name,materialId:d.id,storagePath:d.storage_path};}));
+          body.attachments=await Promise.all(body.attachments.map(async a=>{if(!a.materialId)return a;const d=await diagnosticStage('request.attachment_read',()=>materialStore.get(a.materialId));return {...a,name:d.name,materialId:d.id,storagePath:d.storage_path};}));
           if(body.attachments.length)body.filename=body.attachments.map(a=>a.name).join('、').slice(0,240);
         }
-        if(pathname.endsWith('/chat')&&(!workspaceIntent(body.message)||['training','profile','matching'].includes(workspaceIntent(body.message))))body=await wait(()=>chat.prepareIntent(body,budget.signal));
-        if(pathname.endsWith('/chat')&&chat.semanticIntent(body)?.scope_choice&&chatOptions.insightAgent){
-          const turn=await wait(()=>chatOptions.insightAgent.run(body,chat.semanticIntent(body),{signal:budget.signal}));
-          if(!turn)throw Error('范围确认未能继续原咨询，请重新核对准备卡');
-          observeResponse(turn);
-          if(String(req.headers.accept||'').includes('text/event-stream')){res.writeHead(200,{'content-type':'text/event-stream; charset=utf-8','cache-control':'no-store'});res.end(`event: done\ndata: ${JSON.stringify({type:'done',turn})}\n\n`);}
-          else json(res,200,turn);return true;
-        }
+        if(pathname.endsWith('/chat')&&(!workspaceIntent(body.message)||['training','profile','matching'].includes(workspaceIntent(body.message))))body=await wait(()=>diagnosticStage('request.prepare_intent',()=>chat.prepareIntent(body,budget.signal)));
         if(pathname.endsWith('/chat')&&materialAgent&&chat.semanticIntent(body)?.materials){
           const turn=await wait(()=>materialAgent.run(body,chat.semanticIntent(body),{signal:budget.signal}));
           observeResponse(turn);if(String(req.headers.accept||'').includes('text/event-stream')){res.writeHead(200,{'content-type':'text/event-stream; charset=utf-8','cache-control':'no-store'});res.end(`event: done\ndata: ${JSON.stringify({type:'done',turn})}\n\n`);}else json(res,200,turn);return true;
         }
         if(pathname.endsWith('/chat')){
-          const recalled=await wait(()=>chat.recall(body));
+          const recalled=await wait(()=>diagnosticStage('request.recall',()=>chat.recall(body)));
           if(recalled){
             if(String(req.headers.accept||'').includes('text/event-stream')){res.writeHead(200,{'content-type':'text/event-stream; charset=utf-8','cache-control':'no-store'});res.end(`event: done\ndata: ${JSON.stringify({type:'done',turn:recalled})}\n\n`);}
             else json(res,200,recalled);return true;
@@ -177,12 +208,12 @@ export function createAssistantHandler(store,credentials=null,chatOptions={}){
           const streaming=String(req.headers.accept||'').includes('text/event-stream');let heartbeat;
           const emit=event=>{if(event.type==='error')observeResponse({error:event.message});if(streaming&&!res.destroyed&&!res.writableEnded)res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);};
           if(streaming){res.writeHead(200,{'content-type':'text/event-stream; charset=utf-8','cache-control':'no-cache, no-transform'});res.flushHeaders();heartbeat=setInterval(()=>{if(!res.destroyed&&!res.writableEnded)res.write(': heartbeat\n\n');},10000);heartbeat.unref();}
-          try{const turn=await wait(()=>chatOptions.mixedAgent.run(body,chat.semanticIntent(body),{signal:budget.signal,emit}));observeResponse(turn);if(streaming)emit({type:'done',turn});else json(res,200,turn);}
+          try{const turn=await wait(()=>diagnosticStage('request.mixed_agent',()=>chatOptions.mixedAgent.run(body,chat.semanticIntent(body),{signal:budget.signal,emit})));observeResponse(turn);if(streaming)emit({type:'done',turn});else json(res,200,turn);}
           catch(error){if(streaming)emit({type:'error',message:String(error.message).slice(0,300)});else throw error;}
           finally{clearInterval(heartbeat);if(streaming&&!res.destroyed)res.end();}return true;
         }
         if(pathname.endsWith('/chat')&&chatOptions.workspace&&(!chatOptions.insightAgent||workspaceIntent(body.message)!=='analysis')){
-          const turn=await wait(()=>chatOptions.workspace.run(body,chat.semanticIntent(body)));
+          const turn=await wait(()=>diagnosticStage('request.workspace',()=>chatOptions.workspace.run(body,chat.semanticIntent(body))));
           if(turn){
             observeResponse(turn);
             if(String(req.headers.accept||'').includes('text/event-stream')){res.writeHead(200,{'content-type':'text/event-stream; charset=utf-8','cache-control':'no-store'});res.end(`event: done\ndata: ${JSON.stringify({type:'done',turn})}\n\n`);}
@@ -214,7 +245,7 @@ export function createAssistantHandler(store,credentials=null,chatOptions={}){
           finally{clearInterval(heartbeat);if(!res.destroyed)res.end();}
           return true;
         }
-        if(pathname.endsWith('/chat')){body=await wait(()=>chat.prepareIntent(body,budget.signal));if(chat.semanticIntent(body)?.career_plan)budget.setTimeoutMs(chatOptions.careerRequestTimeoutMs??chatOptions.requestTimeoutMs??300000);}
+        if(pathname.endsWith('/chat')){body=await wait(()=>diagnosticStage('request.prepare_intent',()=>chat.prepareIntent(body,budget.signal)));if(chat.semanticIntent(body)?.career_plan)budget.setTimeoutMs(chatOptions.careerRequestTimeoutMs??chatOptions.requestTimeoutMs??300000);}
         if(pathname.endsWith('/chat')&&chatOptions.insightAgent){const inline=await wait(()=>chatOptions.insightAgent.run(body,chat.semanticIntent(body),{signal:budget.signal}));if(inline){json(res,200,inline);return true;}}
         const collection=await wait(collectionMode);
         const index=collection?collectionOnlyIndex:await wait(()=>loadIndex(body,{signal:budget.signal}));

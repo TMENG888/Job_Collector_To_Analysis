@@ -8,19 +8,28 @@ import {createChatAgent} from './job_assistant_chat.mjs';
 import {reviseConversation} from './assistant_message_revision.mjs';
 import {createCollectionControl} from './job_assistant_collection.mjs';
 
+test('missing personal material stops before checking absent classifiers or preparing training',async()=>{
+ const f=await fixture();let probes=0;
+ const service=createCareerWorkspace({...f.options,trainingReadiness:async()=>{probes++;throw Error('must not probe');}});
+ const result=await service.prepare({operation:'matching',role:'未知方向'},{});
+ assert.equal(result.status,'clarification');assert.match(result.message,/上传简历/);assert.equal(probes,0);assert.equal(result.action,undefined);
+});
+
 test('missing matching direction appends training card after supported direction and reuses pending confirmation',async()=>{
  const f=await fixture(),service=createCareerWorkspace({...f.options,trainingReadiness:async()=>({usable:700,candidates:180,sufficient:true})});
  const body={message:'爬虫和智能体哪个适合我，也看看差距',resume:'我使用Python和Playwright开发采集项目，编写过LangGraph工具调用原型。'.repeat(2)},semantic={workspace_operation:'matching',workspace_roles:['爬虫','智能体开发']};
  const turn=await service.run(body,semantic);
  assert.equal(turn.result.action.operation,'matching');assert.equal(turn.result.additionalActions[0].operation,'training');
  assert.ok(turn.answer.indexOf('解析简历')<turn.answer.indexOf('接下来需要补齐'));
- assert.match(turn.answer,/700.*180/s);assert.equal(f.counters().trains,0);assert.equal(f.counters().starts,0);
+ assert.match(turn.answer,/疑似数据 180 条，已达标/);assert.match(turn.answer,/请确认训练/);assert.doesNotMatch(turn.answer,/700|0\.36|TextCNN/);assert.equal(f.counters().trains,0);assert.equal(f.counters().starts,0);
+ assert.ok(!turn.result.gaps?.some(g=>g.title==='智能体开发 · 待准备训练'));
+ assert.doesNotMatch(turn.answer,/至少|固定样本|标注准入|125|143|500/);
  const trainId=turn.result.additionalActions[0].id;
  await service.decide({conversationId:turn.conversationId,actionId:turn.result.action.id,decision:'confirm'});
  f.options.matching.result=async()=>({version:'resume-bm25-skills-v1',jobs:[{key:'a',rank:1,job_name:'智能体岗位',company:'测试公司'}],coverage:{}});
  const read=await service.run({conversationId:turn.conversationId,message:'这两个方向结果怎么样？'},{workspace_operation:'matching_read'});
- assert.ok(read.answer.indexOf('测试公司')<read.answer.indexOf('接下来需要补齐'));
- assert.equal(read.result.action.id,trainId);assert.equal(f.counters().trains,0);
+ assert.match(read.answer,/测试公司/);assert.equal(read.result.action,undefined);assert.equal(f.counters().trains,0);
+ assert.equal((await f.repository.read(turn.conversationId)).state.workspace.actions.find(a=>a.id===trainId).status,'pending');
  const saved=await f.repository.read(turn.conversationId);assert.match(saved.state.workspace.pendingResume,/Playwright/);
 });
 
@@ -30,7 +39,7 @@ test('insufficient matching pool prepares real collection cards, retains all mis
  const service=createCareerWorkspace({...f.options,trainingReadiness:async()=>({usable:300,candidates:12,sufficient:false,needsCollection:true}),collectionControl:collection});
  const turn=await service.run({message:'爬虫和前端都看看',resume:'使用Python进行网页采集和自动化处理，做过前端页面开发项目。'.repeat(2)},{workspace_operation:'matching',workspace_roles:['爬虫','前端开发']});
  assert.equal(turn.result.mode,'collection');assert.equal(turn.result.action?.action,'create_start');assert.equal(turn.result.additionalActions.length,1);
- assert.match(turn.answer,/先补充采集/);assert.equal(writes,0);assert.equal(f.counters().trains,0);
+ assert.match(turn.answer,/确认补充采集/);assert.equal(writes,0);assert.equal(f.counters().trains,0);
  const saved=await f.repository.read(turn.conversationId);assert.equal(saved.state.actions.filter(a=>a.status==='pending').length,2);
  assert.ok(!JSON.stringify(turn.result.action).includes('做过前端页面'));
 });
@@ -68,7 +77,7 @@ test('matching followups use saved coverage, honor top count, filter after ranki
  await f.service.decide({conversationId:first.conversationId,actionId:first.result.action.id,decision:'confirm'});
  const coverage=met=>({version:'jd-requirement-coverage-v1',complete:true,items:[0,1].map(i=>({id:'r'+i,requirement:'接口'+i,jd_evidence:'负责接口开发',optional:false,status:i<met?'met':'not_evidenced',resume_evidence:i<met?'使用Python':'',reason:'核对'}))});
  f.options.matching.result=async()=>({jobs:[{key:'a',job_name:'岗位甲',rank:1,city:'广州',company:'甲'},{key:'b',job_name:'岗位乙',rank:2,city:'深圳',company:'乙'},{key:'c',job_name:'岗位丙',rank:3,city:'北京',company:'丙'}],coverage:{a:coverage(1),b:coverage(2)}});
- const semantic={workspace_operation:'matching_read',workspace_roles:['智能体开发']};
+ const semantic={workspace_operation:'matching_read',workspace_roles:['智能体开发'],workspace_count:2};
  const top=await f.service.run({conversationId:first.conversationId,message:'再挑两家更适合我的'},semantic);
  assert.ok(top.answer.indexOf('岗位乙')<top.answer.indexOf('岗位甲'));assert.equal((top.answer.match(/\*\*\d\./g)||[]).length,2);assert.match(top.answer,/不代表不会/);
  const city=await f.service.run({conversationId:first.conversationId,message:'只看深圳'},{...semantic,workspace_filters:{city:['深圳市']}});assert.match(city.answer,/过滤后 1 条/);assert.match(city.answer,/岗位乙/);

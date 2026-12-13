@@ -7,7 +7,18 @@ export function renderInsightBlocks(root,blocks,{markdown,sources=[],evidence=[]
   root.replaceChildren();root.classList.add('assistant-inline-answer');
   for(const savedBlock of blocks){
     const block=scopedCompanyChart(savedBlock,evidence);
-    if(block.type==='text'){const section=document.createElement('div');markdown(section,String(block.text||''),sources,prefix);root.append(section);continue;}
+    if(block.type==='text'){
+      const section=document.createElement('div');markdown(section,String(block.text||''),sources,prefix);
+      const items=[...section.querySelectorAll(':scope > ol > li')];
+      for(const followup of block.interview_followups||[]){
+        if(!Number.isInteger(followup.after)||followup.after<1||typeof followup.text!=='string')continue;
+        const details=document.createElement('details'),summary=document.createElement('summary'),body=document.createElement('div');
+        details.className='interview-followups';summary.textContent=`第 ${followup.after} 题的相关问法与追问`;
+        markdown(body,followup.text,sources,prefix);details.append(summary,body);
+        (items[followup.after-1]||section).append(details);
+      }
+      root.append(section);continue;
+    }
     // Provenance remains in the saved turn for validation and diagnostics.
     if(block.type==='provenance')continue;
     if(block.type==='salary_chart'){

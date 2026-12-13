@@ -32,6 +32,24 @@ async function fixture({sufficient=false,readiness='classifier_missing',semantic
   return {id,taskId,directory,calls,state,repository,store,collection,training,semantic,options,propose,decide,current,get manager(){return manager;},restart(){manager=createConsultationPreparation(options);return manager;}};
 }
 
+test('resumed linked training updates paused consultation without starting another job',async()=>{
+  const f=await fixture({sufficient:true});await f.decide(await f.propose());await f.manager.tick();
+  f.state.trainingStatus='failed';await f.manager.tick();assert.equal((await f.current()).status,'paused');
+  f.restart();f.state.trainingStatus='labeling';await f.manager.tick();assert.equal((await f.current()).status,'training');
+  f.state.trainingStatus='completed';f.state.readiness='ready';await f.manager.tick();assert.equal((await f.current()).status,'ready');
+  assert.equal(f.calls.filter(c=>c==='enqueue').length,1);
+  assert.equal(f.calls.filter(c=>Array.isArray(c)&&c[0]==='train').length,1);
+});
+
+test('uncertain and budget pauses do not auto-resume from a training status',async()=>{
+  for(const guard of [{uncertain:true},{pauseReason:'budget'}]){
+    const f=await fixture({sufficient:true});await f.decide(await f.propose());await f.manager.tick();
+    f.state.trainingStatus='failed';await f.manager.tick();const card=await f.current(),file=path.join(f.directory,card.id+'.json');
+    const w=JSON.parse(await fs.readFile(file,'utf8'));await fs.writeFile(file,JSON.stringify({...w,...guard}));
+    f.state.trainingStatus='completed';f.state.readiness='ready';await f.manager.tick();assert.equal((await f.current()).status,'paused');
+  }
+});
+
 test('E06 early preparation card precedes composition; no paid or crawler request before confirmation',async()=>{
   const f=await fixture();const events=[];
   const agent=createInsightQueryAgent({repository:f.repository,store:f.store,preparation:f.manager,workspace:{},collection:f.collection,graph,getModel:async()=>{throw Error('no empty-data composition');}});
@@ -233,7 +251,7 @@ test('collection pause is monitored after restart and recovers without another u
 
 test('enough saved samples on partial collection offer a training card without starting paid work',async()=>{
   const f=await fixture();await f.decide(await f.propose());await f.manager.tick();f.state.collectionStatus='partial';f.state.sufficient=true;await f.manager.tick();
-  const a=await f.current();assert.equal(a.status,'awaiting_training');assert.equal(a.pool.candidates,200);assert.match(a.message,/暂未全部完成/);assert(!f.calls.includes('enqueue'));
+  const a=await f.current();assert.equal(a.status,'awaiting_training');assert.equal(a.pool.candidates,200);assert.match(a.message,/疑似数据 200 条，已达标/);assert.doesNotMatch(a.message,/门槛|固定样本|至少|流程/);assert(!f.calls.includes('enqueue'));
   const html=preparationCardHtml(a);assert.match(html,/训练「浏览器自动化智能体」分类器/);assert.match(html,/data-preparation-action="confirm_training" >确认训练/);
   await f.manager.tick();f.restart();await f.manager.tick();assert(!f.calls.includes('enqueue'));
   await Promise.all([f.decide(a,'confirm_training'),f.decide(a,'confirm_training')]);await f.manager.tick();await f.manager.tick();assert.equal(f.calls.filter(c=>Array.isArray(c)&&c[0]==='train').length,1);

@@ -32,6 +32,7 @@ class Worker:
                "JOB_UI_OPEN_BROWSER": "0", "JOB_UI_START_WORKER": "0", "JOB_WORKER_TOKEN": self.token,
                "JOB_PUBLIC_ORIGIN": s.public_url, "JOB_COMPUTE_BASE_URL": s.public_url,
                "JOB_COMPUTE_TOKEN": self.token, "PYTHONDONTWRITEBYTECODE": "1", "JOB_GRAPH_PYTHON": sys.executable}
+        env.setdefault("JOB_GRAPH_PYTHON", sys.executable)
         self.process = await asyncio.create_subprocess_exec(s.node, str(s.root / "job_collector_ui/server.mjs"),
             env=env, cwd=s.root, stdout=self.logs[0], stderr=self.logs[1], **creation_options())
         self.owner.attach(self.process.pid)

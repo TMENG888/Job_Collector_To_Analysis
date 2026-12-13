@@ -1,4 +1,5 @@
 import {completedCollectionRead} from './collection-result-recovery.mjs';
+import {diagnosticStage} from './assistant_diagnostics.mjs';
 import {attachmentMetadata} from '../job_collector_ui/public/assistant-attachments.js';
 import {collectionActions,updateCollectionTurn,foldCollectionCancelReceipts,isCollectionCancelReceipt} from '../job_collector_ui/public/collection-turn-update.js';
 import {createToolCapabilitySession,handoffName} from './assistant_node_capabilities.mjs';
@@ -22,6 +23,7 @@ import {waitForRequest} from './assistant_request_budget.mjs';
 import {isCareerConsultation,isConsultationFollowup,runCareerConsultation} from './job_assistant_consultation.mjs';
 import {turnIdentity,conversationSnapshot,reviseConversation} from './assistant_message_revision.mjs';
 import {recognizeAssistantIntent,defaultIntentTimeoutMs} from './job_assistant_intent_api.mjs';
+import {intentAttachments} from './assistant_request_input.mjs';
 import {workspaceTool} from './career_workspace.mjs';
 import {traceOperation} from './assistant_observability.mjs';
 import {queryRoleCatalogTool} from './role-catalog-query.mjs';
@@ -154,10 +156,10 @@ export function createChatAgent({getModel=async()=>({}),getRoleCatalog=null,quer
     intentMessage(body){return body[recognizedIntent]?.message??String(body.message||'');},
     intentRoute(body){return body[recognizedIntent]?.route||'local';},
     async prepareIntent(body,signal,onEvent=()=>{}){
-      if(!intentRecognition||body[recognizedIntent]||body.useModel===false||resumeMessage(String(body.message||''))!==null)return body;
+      if(!intentRecognition||body[recognizedIntent])return body;
       const message=String(body.message||'').trim();
-      if(!message||message.length>4000)throw Error('问题需为1–4000字；未发起意图识别');
-      let record=body.conversationId&&repository?await waitForRequest(()=>repository.read(body.conversationId),signal):null;
+      if(!message||message.length>40000)throw Error('问题或粘贴材料需为1–40000字；未发起意图识别');
+      let record=body.conversationId&&repository?await waitForRequest(()=>diagnosticStage('intent.session_read',()=>repository.read(body.conversationId)),signal):null;
       if(body.conversationId&&repository&&!record)throw Error('会话不存在或已被删除，请新建对话');
       const snapshotUpdated=record?.updated;
       if(body.editTurnId!==undefined){if(!record)throw Error('编辑提问需要已保存的会话；未发起模型请求');record=reviseConversation(record,body,now);}
@@ -165,25 +167,32 @@ export function createChatAgent({getModel=async()=>({}),getRoleCatalog=null,quer
       if(state.insightPending&&record?.turns?.at(-1)&&turnDomain(record.turns.at(-1))==='consultation'&&state.contextMemory?.activeDomain==='collection'){
         state.contextMemory=contextState(state);state.contextMemory.activeDomain='consultation';
       }
-      const env=await waitForRequest(getModel,signal);
-      const catalog=getRoleCatalog?await waitForRequest(getRoleCatalog,signal):null;
-      const profile_catalog=workspace?.profileCatalog?await workspace.profileCatalog():null;
-      const material_catalog=materialStore?await materialStore.search({limit:12}):null;
+      const env=await waitForRequest(()=>diagnosticStage('intent.credentials',getModel),signal);
+      const catalog=getRoleCatalog?await waitForRequest(()=>diagnosticStage('intent.classifier_catalog',getRoleCatalog),signal):null;
+      const profile_catalog=workspace?.profileCatalog?await diagnosticStage('intent.profile_catalog',()=>workspace.profileCatalog()):null;
+      const material_catalog=materialStore?await diagnosticStage('intent.material_catalog',()=>materialStore.search({limit:12})):null;
       if(material_catalog)state.material_catalog={total:material_catalog.total,has_more:material_catalog.has_more,items:material_catalog.items.map(({id,name,format,uploaded_at})=>({id,name,format,uploaded_at}))};
-      const intent=await recognizeAssistantIntent({message,state:{...state,...(profile_catalog?{profile_catalog}:{}),has_profile_material:body.resume!=null},env,fetcher,signal,emit:onEvent,timeoutMs:intentTimeoutMs,now,catalog});
+      const attachments=intentAttachments(body);
+      const intent=await recognizeAssistantIntent({message,state:{...state,...(profile_catalog?{profile_catalog}:{}),attachments,has_profile_material:body.resume!=null||attachments.length>0},env,fetcher,signal,emit:onEvent,timeoutMs:intentTimeoutMs,now,catalog});
       if(intent.route==='local')Object.assign(intent,{route:'clarify',question:'当前尚未配置文本模型，无法可靠识别本轮咨询需求。请先在模型设置中配置DeepSeek，再继续原问题。'});
       return {...body,[recognizedIntent]:{...intent,snapshotUpdated}};
+    },
+    runRecognized(index,body,semantic,signal,onEvent,locked=false){
+      return this.run(index,{...body,[recognizedIntent]:semantic,...(locked?{[lease]:body.conversationId}:{})},signal,onEvent);
     },
     close(){clearInterval(cleanup);sessions.clear();},
     reset(id){if(sessions.get(id)?.busy)throw new Error('该会话仍在处理');if(id)sessions.delete(id);return {cleared:true};},
     async list(){return repository?repository.list():[];},
     async history(id,options){if(!repository?.history)throw Error('历史归档不可用');const page=await repository.history(id,options),record=await repository.read(id);return {...page,turns:latestTurns({...record,turns:page.turns})};},
     async evidence(id,options){if(!repository?.readEvidence)throw Error('结果回查不可用');return repository.readEvidence(id,options);},
-    async recall(body){
+    recallRecognized(body,semantic,{lockedRecord}={}){
+      return this.recall({...body,[recognizedIntent]:semantic},{lockedRecord});
+    },
+    async recall(body,{lockedRecord}={}){
       const semantic=body[recognizedIntent];if(!semantic?.reference)return null;
       if(!repository||!body.conversationId)throw Error('结果回查需要原会话');
-      return repository.withLock(body.conversationId,async()=>{
-        let record=await repository.read(body.conversationId);
+      const execute=async()=>{
+        let record=lockedRecord||await repository.read(body.conversationId);
         if(!record||semantic.snapshotUpdated!==record.updated)throw Error('会话已更新，请重新提问');
         if(body.editTurnId)record=reviseConversation(record,body,now);
         const facts=await traceOperation('read_saved_result',semantic.reference,()=>repository.readEvidence(record.id,semantic.reference),{runType:'tool'});
@@ -193,7 +202,8 @@ export function createChatAgent({getModel=async()=>({}),getRoleCatalog=null,quer
         applyContextUpdate(record.state,semantic);
         record.turns.push({message:redactPersonalInfo(body.message),turn,context:conversationSnapshot(record.state),at:now()});record.updated=now();
         await repository.write(record);turn.session=repository.metadata(record);return turn;
-      });
+      };
+      return lockedRecord?execute():repository.withLock(body.conversationId,execute);
     },
     async isConsultationMessage(message,conversationId){
       if(isCareerConsultation(message))return true;
@@ -270,7 +280,7 @@ export function createChatAgent({getModel=async()=>({}),getRoleCatalog=null,quer
       expire();
       const userMessage=String(body.message||'').trim(),semantic=body[recognizedIntent];
       let message=semantic?.message??userMessage;
-      const pastedResume=resumeMessage(message);
+      const pastedResume=semantic?null:resumeMessage(message);
       const semanticRouting=semantic&&semantic.route!=='local';
       let collectionMode=!!collectionControl&&pastedResume===null&&body.resume==null&&(semanticRouting?semantic.route==='collection':isCollectionRequest(message));
       let collectionIntent=collectionMode?(semanticRouting?semantic.collectionIntent||{kind:'none',allowed_actions:[]}:parseCollectionIntent(message)):null;
@@ -338,8 +348,9 @@ export function createChatAgent({getModel=async()=>({}),getRoleCatalog=null,quer
           return turn;
         }
         emit('phase',{phase:'conditions',message:'正在核对本轮目标与已知条件'});
+        if(!semantic){
         if(resume!==null)state.resume=resume;
-        if(/清空简历|删除简历|忘记简历/.test(message)){
+        if(!semantic&&/清空简历|删除简历|忘记简历/.test(message)){
           state.resume='';if(state.workspace){delete state.workspace.matchingId;delete state.workspace.matchingSessionId;delete state.workspace.matchingRole;state.workspace.artifacts=state.workspace.artifacts.filter(a=>a.kind!=='matching');}
         }else if(workspace?.profileContext&&state.workspace?.matchingId){
           state.resume=await workspace.profileContext(state);
@@ -347,7 +358,8 @@ export function createChatAgent({getModel=async()=>({}),getRoleCatalog=null,quer
         if(pastedResume!==null){state.resume=pastedResume;message='请根据我提供的简历匹配岗位，并指出未提及的技术。';}
         if(!state.resume||/不按简历|不考虑简历|只看市场|退出简历匹配/.test(message))state.matchingFocus=false;
         else if(modeFor(message)==='match'||resume!==null||pastedResume!==null)state.matchingFocus=true;
-        if(!collectionMode&&resume===null&&pastedResume===null&&(isCareerConsultation(message)||isConsultationFollowup(message,state.discussion))){
+        }
+        if(!semantic&&!collectionMode&&resume===null&&pastedResume===null&&(isCareerConsultation(message)||isConsultationFollowup(message,state.discussion))){
           const consultation=await runCareerConsultation({index,message,state,getModel,fetcher,useModel:body.useModel!==false,signal,emit,now,candidateSearch,loadComparisonIndex});
           // A discussion is not permission to change confirmed career filters.
           state.task=consultation.task;state.discussion=consultation.discussion_context;state.updated=now();
@@ -504,7 +516,11 @@ export function createChatAgent({getModel=async()=>({}),getRoleCatalog=null,quer
           else if(name==='salary_benchmark')result=answerSalaryBenchmark(index,{filters:scoped,goal:{...queryGoal,...(args.cities?{cities:scoped.cities,city:scoped.city}:{}),...(args.roles?{roles:scoped.roles}:{})},resume:queryResume});
           else if(name==='data_quality_report')result={status:'ready',mode:'data_quality',message:'已按当前版本规则统计准入；不是人工复核准确率。',data_quality:index.report.data_quality||{notice:'旧报告尚无全库质量审计'},sources:[]};
           else if(name==='task_status')result={status:'ready',mode:'task_status',message:'当前结构化任务状态如下。',task:state.task,sources:[]};
-          else if(name==='search_interviews')result=interviewStore?await interviewStore.search({query:args.query||message.slice(0,500),filters:scoped}):emptyInterviewResult('当前服务尚未连接面经检索库，不能用JD推演冒充面经。');
+          else if(name==='search_interviews'){
+            result=interviewStore?await interviewStore.search({query:args.query||message.slice(0,500),filters:scoped,signal}):emptyInterviewResult('当前服务尚未连接面经检索库，不能用JD推演冒充面经。');
+            const embeddingUsage=result.retrieval?.usage;
+            if(embeddingUsage?.requests){modelRun||={requests:[]};modelRun.requests.push({provider:'qwen',model:embeddingUsage.model,prompt_tokens:embeddingUsage.input,completion_tokens:0});}
+          }
           else if(name==='job_details')result=answerJobDetails(index,{keys:args.keys,filters:queryFilters,goal:queryGoal,resume:queryResume});
           else if(name==='match_resume'&&!queryResume)result={status:'clarification',message:'请直接在聊天里粘贴简历正文（可用“简历：”开头），或点击输入框旁的附件按钮上传文件。',sources:[]};
           else if(name==='compare_jobs'){
@@ -584,12 +600,12 @@ export function createChatAgent({getModel=async()=>({}),getRoleCatalog=null,quer
         else if(/^(你好|您好|你能做什么|帮助)[！!。？?\s]*$/.test(message))answer='我可以筛选岗位、分析技能与薪资、匹配简历、对比机会，也能查询采集任务与准备创建、续采、暂停、导出方案。采集写操作需核对卡片并点击确认。你可以说“查看采集任务列表”，或告诉我求职城市和经验。';
         else{
           const autoModel=body.useModel!==false;
-          let env={};if(autoModel){try{env=await waitForRequest(getModel,signal);}catch{if(signal?.aborted)throw signal.reason;warning='模型配置不可读取，已使用本地规则模式。';}}
+          let env={};if(autoModel){try{env=await waitForRequest(()=>diagnosticStage('intent.credentials',getModel),signal);}catch{if(signal?.aborted)throw signal.reason;warning='模型配置不可读取，已使用本地规则模式。';}}
           if(autoModel&&modelAvailability(env).configured){
             execution='model';
             capabilities=createToolCapabilitySession(knownTools,{initial:collectionMode?'collection':semantic?.workspace_operation==='training'?'training':semantic?.profile_plan||semantic?.profile_library?'profile':interviewFlow?'interviews':queryMatchingFocus||queryResume?'matching':'market',onEvent:event=>emit('phase',{phase:'capability_handoff',message:`处理能力已转交：${event.from} → ${event.to}`})});
             const deepseek=env.JOB_ASSISTANT_PROVIDER==='deepseek';
-            modelRun={provider:env.JOB_ASSISTANT_PROVIDER,model:env.JOB_ASSISTANT_MODEL,requests:[],error_code:null};
+            modelRun={provider:env.JOB_ASSISTANT_PROVIDER,model:env.JOB_ASSISTANT_MODEL,requests:modelRun?.requests||[],error_code:null};
             const messages=[{role:'system',content:capabilities.prompt()},
               {role:'user',content:JSON.stringify({role:index.report.role,available_roles:index.jd_index_state==='unavailable'?null:index.report.roles,knowledge_revision:index.report.revision,snapshot:index.report.snapshot||null,jd_index_state:index.jd_index_state||'ready',filters:queryFilters,has_resume:!!queryResume,resume_skills:extractResumeSkills(queryResume,index.skills),resume_profile:queryResume?extractResumeProfile(queryResume):null,matching_focus:!!queryMatchingFocus,recent_jobs:state.recent.map((s,i)=>({position:i+1,key:s.key,title:s.title,citation:s.citation})),recent_conversation:domainHistory(state,collectionMode?'collection':'consultation'),message:redactPersonalInfo(message)})}];
             messages[1].content=JSON.stringify({...JSON.parse(messages[1].content),current_query_roles:roleChange.focusRoles||queryFilters.roles});

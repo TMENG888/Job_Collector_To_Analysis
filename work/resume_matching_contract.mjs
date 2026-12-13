@@ -10,15 +10,19 @@ export function redactMatchingResume(text,filename='',{minLength=40,maxLength=40
   return redactClassifierText(value).replace(/(?<!\d)0\d{2,3}[-－]\d{7,8}(?!\d)/g,'[电话已移除]').replace(/(?<!\d)\d{17}[\dXx](?!\d)/g,'[证件号已移除]').split('\n').filter(line=>!/(?:性别|婚育|民族|宗教|身份证|出生日期|政治面貌)\s*[:：]/.test(line)).join('\n');
 }
 export function exactSourceQuote(source,quote){
-  if(typeof quote!=='string'||!quote.trim()||quote.length>800)return null;
+  if(typeof source!=='string'||typeof quote!=='string'||!quote.trim()||quote.length>800)return null;
   if(source.includes(quote))return quote;
   const offsets=[];let compact='';for(let i=0;i<source.length;i++)if(!/\s/.test(source[i])){offsets.push(i);compact+=source[i];}
-  const needle=quote.replace(/\s/g,''),i=compact.indexOf(needle);return i<0?null:source.slice(offsets[i],offsets[i+needle.length-1]+1);
+  const needle=quote.replace(/\s/g,'');let i=compact.indexOf(needle);
+  // Only equate comma width; never remove punctuation or normalize technical
+  // symbols, numbers or words. The one-to-one mapping preserves source offsets.
+  if(i<0)i=compact.replaceAll('，',',').indexOf(needle.replaceAll('，',','));
+  return i<0?null:source.slice(offsets[i],offsets[i+needle.length-1]+1);
 }
 export function validateMatchingProfile(value,text){
-  if(!value||!Array.isArray(value.skills)||!value.skills.length||value.skills.length>100||!Array.isArray(value.projects)||!Array.isArray(value.query_facets)||value.query_facets.length!==4)throw Error('能力解析结构无效；已记录用量，不自动重试');
+  if(!value||!Array.isArray(value.skills)||!value.skills.length||value.skills.length>100||!Array.isArray(value.projects)||!Array.isArray(value.query_facets)||value.query_facets.length!==4)throw Error('能力解析结构无效');
   for(const item of [...value.skills,...value.projects,...(value.business_experience||[])]){
-    const quote=exactSourceQuote(text,item.evidence);if(!quote||typeof item.name!=='string'||item.name.length>150)throw Error('能力解析未提供可核对的简历原文；已记录用量，不自动重试');item.evidence=quote;
+    const quote=exactSourceQuote(text,item.evidence);if(!quote||typeof item.name!=='string'||item.name.length>150)throw Error('能力解析未提供可核对的简历原文');item.evidence=quote;
   }
   if(value.query_facets.some(q=>typeof q!=='string'||q.length>400)||typeof value.summary!=='string'||value.summary.length>1500)throw Error('能力解析查询内容无效');
   if(value.matching_query!=null&&(typeof value.matching_query!=='string'||value.matching_query.length>220))throw Error('检索查询过长，未发起本地计算');

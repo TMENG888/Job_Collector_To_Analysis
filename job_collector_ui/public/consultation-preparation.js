@@ -35,6 +35,7 @@ export function preparationCardHtml(a){
   return `<article class="assistant-collection-action assistant-preparation-card" data-preparation-card="${escape(a.id)}" data-revision="${a.revision}" data-status="${escape(a.status)}" data-stage-key="${escape(stageKey(a))}">
     <div class="assistant-collection-head"><h3 data-preparation-title>${escape(title(a))}</h3><span data-preparation-status>${escape(names[a.status]||a.status)}</span></div>
     <div class="preparation-current"><p data-preparation-message role="status" aria-live="polite" aria-atomic="true">${escape(a.message)}</p><p data-preparation-progress></p></div>
+    <div data-preparation-training-progress hidden></div>
     <p class="preparation-scope" data-preparation-summary>${escape(summary(a))}</p>
     <p class="preparation-scope" data-preparation-pool ${a.pool?'':'hidden'}>${escape(poolText(a))}</p>
     <div class="preparation-scope" data-preparation-sources ${a.pool?.sourceSummary?.keywords?.length?'':'hidden'}>${sourceDetails(a)}</div>
@@ -65,6 +66,8 @@ export function updatePreparationCard(card,a){
     card.innerHTML=holder.firstElementChild.innerHTML;card.dataset.stageKey=stageKey(a);
   }
   card.dataset.revision=a.revision;card.dataset.status=a.status;
+  card.dataset.trainingJobId=a.trainingJobId||'';card.dataset.trainingArtifactId=a.trainingArtifactId||'';
+  card.dataset.preparationStage=a.stage||'';
   const text=(selector,value)=>{const e=card.querySelector(selector);if(e&&e.textContent!==value)e.textContent=value;};
   if(a.link?.shared){
     card.dataset.sharedPreparation='true';

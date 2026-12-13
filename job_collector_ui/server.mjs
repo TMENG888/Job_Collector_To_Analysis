@@ -3,6 +3,7 @@ import {readDurableCollectorStatus} from '../work/collector_durable_sink.mjs';
 import {createTargetTrainingReadiness,collectionSourceHistory,countCollectionSourceRows} from '../work/target-training-readiness.mjs';
 import {startBackgroundUieWatchdog,backgroundUieStatus,backgroundJobProfile} from '../work/job_uie_background.mjs';
 import {startSemanticIndexWatchdog} from '../work/job_semantic_background.mjs';
+import {startInterviewIndexWatchdog,interviewIndexStatus} from '../work/interview-index-worker.mjs';
 import http from 'node:http';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
@@ -59,6 +60,7 @@ import {verificationDiagnostic,ensureChannelManifest} from '../work/channel_veri
 import {prepareStructuredCollection} from '../work/structured_collection_plan.mjs';
 import {runAdaptiveCollection} from '../work/collection_search_queue.mjs';
 import {PipelineRuns} from '../work/pipeline_runs.mjs';
+import {collectionFailurePatch,lastCollectionFailure} from '../work/collection_task_lifecycle.mjs';
 import {connectChannelScheduler} from '../work/collection_channel_scheduler.mjs';
 import {collectionStopMessage} from '../work/jobonline_pagination_health.mjs';
 import {collectionGoal,untilExhausted,goalText,collectionOutcome,collectionTargetReached} from '../work/collection_goal.mjs';
@@ -170,6 +172,7 @@ const channelVerification=createChannelVerification({beforeRecheck:async platfor
   }
 }});
 const pipelineRuns=new PipelineRuns();
+const singleRuns=new Set();
 let startingBoss = false;
 let activeInsight = null;
 const rowCountCache = new Map();
@@ -236,8 +239,9 @@ async function loadTasks() {
     let changed = false;
     for (const task of tasks) {
       if (task.status === 'running' || task.status === 'stopping') {
-        task.status = 'paused';
-        task.message = '控制台曾退出，可从原目录续爬';
+        const failure=await lastCollectionFailure(path.join(logDir,`${task.id}.log`));
+        Object.assign(task,failure?collectionFailurePatch(task,new Error(failure)):
+          {status:'paused',pipeline:false,message:'控制台曾退出，可从原目录续爬'});
         changed = true;
       }
     }
@@ -424,6 +428,20 @@ async function setTask(id, patch) {
   Object.assign(task, patch, { updatedAt: now() });
   await saveTasks(tasks);
   return task;
+}
+
+function hasTaskExecution(id){return active.has(id)||startingStages.has(id)||pipelineRuns.has(id)||singleRuns.has(id);}
+async function reconcileTaskExecution(task){
+  if(!['running','stopping'].includes(task.status)||hasTaskExecution(task.id))return;
+  const failure=await lastCollectionFailure(path.join(logDir,`${task.id}.log`));
+  // Recheck after I/O: a new run may have been started while reading the log.
+  if(!['running','stopping'].includes(task.status)||hasTaskExecution(task.id))return;
+  await setTask(task.id,collectionFailurePatch(task,new Error(failure||'未发现对应执行任务，最终状态未正常保存')));
+}
+async function recordCollectionFailure(task,error){
+  const fresh=taskById(tasks,task.id);
+  if(!fresh||['paused','stopping'].includes(fresh.status))return;
+  await setTask(task.id,collectionFailurePatch(fresh,error));
 }
 
 async function queueInsightTraining(task,{keywords=''}={}){
@@ -719,8 +737,10 @@ async function runPipeline(task, resumeFrom = '') {
   } catch (error) {
     if(cancelled())return;
     await appendLog(task.id, `\n流水线停止：${error.message}\n`);
+    await recordCollectionFailure(task,error);
     await finalizeAfterCollectionError(task,{stage:currentStage,code:error.code,signal:error.signal}).catch(async failure=>{
       await appendLog(task.id, `\n[异常收尾失败] ${failure.message}；保留原数据和断点，不宣称交付完成。\n`);
+      await recordCollectionFailure(task,failure);
     });
   } finally {pipelineRuns.finish(task.id,token);}
 }
@@ -756,6 +776,7 @@ async function finalizeAfterCollectionError(task,cause) {
 }
 
 async function runSingle(task, stage) {
+  singleRuns.add(task.id);
   let recoveryAttempted=false;
   try {
     const result=await runChild(task, stage, false);
@@ -776,14 +797,16 @@ async function runSingle(task, stage) {
           });
     }
   } catch(error) {
+    await recordCollectionFailure(task,error);
     if(recoveryAttempted){
       await appendLog(task.id, `\n[异常收尾失败] ${error.message}；不再次执行导出，原数据和断点保留。\n`);
       return;
     }
     await finalizeAfterCollectionError(task,{stage,code:error.code,signal:error.signal}).catch(async failure=>{
       await appendLog(task.id, `\n[异常收尾失败] ${failure.message}；保留原数据和断点，不宣称交付完成。\n`);
+      await recordCollectionFailure(task,failure);
     });
-  }
+  } finally {singleRuns.delete(task.id);}
 }
 
 async function createTask(body) {
@@ -976,6 +999,7 @@ async function readManualSession(task) {
   try { process.kill(session.pid,0);return session; } catch { return null; }
 }
 async function publicTask(task) {
+  await reconcileTaskExecution(task);
   const running = active.get(task.id);
   const browserSession=await readManualSession(task);
   return {
@@ -989,6 +1013,8 @@ async function publicTask(task) {
     hybridCollection:await fs.readFile(path.join(task.outputDir,'混合采集状态.json'),'utf8').then(JSON.parse).then(s=>s.task_id===task.id?s:null).catch(()=>null),
     pace: task.pace, outputDir: task.outputDir, legacyOutputDir:task.legacyOutputDir||null,status: task.status, currentStage: task.currentStage,
     message: task.message, createdAt: task.createdAt, updatedAt: task.updatedAt,
+    execution:{active:hasTaskExecution(task.id),phase:running?'collecting':startingStages.has(task.id)?'preparing':hasTaskExecution(task.id)?'finalizing':'idle',
+      canPause:Boolean(running?running.control?.gracefulStopSupported:pipelineRuns.has(task.id))},
     browserSession:null,
     interviews:await readInterviewSnapshot(task),
     latestExport:await fs.readFile(path.join(task.outputDir,'最新导出状态.json'),'utf8').then(JSON.parse).catch(()=>null),
@@ -1035,6 +1061,7 @@ const server = http.createServer(async (req, res) => {
   const pathname = decodeURIComponent(requestUrl.pathname);
   try {
     if(process.env.JOB_WORKER_TOKEN&&req.method==='GET'&&pathname==='/_worker/health')return json(res,200,{worker:true,pid:process.pid});
+    if(req.method==='GET'&&pathname==='/api/interviews/index/status')return json(res,200,await interviewIndexStatus(dataDir));
     if(req.method==='GET'&&['/api/job-uie/status','/api/job-extraction/status'].includes(pathname))return json(res,200,await backgroundUieStatus(dataDir));
     if(req.method==='GET'&&['/api/job-uie/profile','/api/job-extraction/profile'].includes(pathname))return json(res,200,await backgroundJobProfile(dataDir,requestUrl.searchParams.get('key')));
     if(process.env.JOB_WORKER_TOKEN&&req.method==='POST'&&pathname==='/_worker/shutdown'){json(res,200,{ok:true});setImmediate(()=>process.emit('SIGTERM'));return;}
@@ -1047,7 +1074,7 @@ const server = http.createServer(async (req, res) => {
       res.setHeader('x-job-interview-defaults','1');
       res.setHeader('x-job-interview-count-target','2');
       const visible = tasks.filter((task) => !task.archived);
-      return json(res, 200, { tasks: await Promise.all(visible.map(publicTask)), version: '1.17.0', capabilities: { insightSourceRole:true,multiRoleScreening:true,collectionTransportPolicy,hybridCollection:true,hybridTransportPolicy:collectionPolicyFor({transportMode:HYBRID_MODE}),adaptiveConditionQueue:true,conditionScopedStops:true,channelAcquisition,structuredDataCollection:true,structuredExecutionPlan:true,structuredTargetRounds:true,zhaopinCollection:true,mohrssHttpData:true,unifiedKnowledge:true,nativeCollection:true,optionalExports:true,automaticPartialDelivery:true,retiredChannels:[...retiredCollectionChannels],channelFailureIsolation:true,publicAllKeywords:true,bossCollection: false, job51Collection: true, jobonlineCollection: true, liepinCollection: false, publicChannelCheckpoints: true, nativeDatasets: true, platformLogin: false, aiLabeling: false, labelReview: false, labelPacing: false, resourceRouting: true, insightSelection: true, taskInsightTransfer: true, finalDatasetCatalog: true }, activeCount: new Set([...active.keys(),...pipelineRuns.runs.keys(),...startingStages]).size });
+      return json(res, 200, { tasks: await Promise.all(visible.map(publicTask)), version: '1.17.0', capabilities: { insightSourceRole:true,multiRoleScreening:true,collectionTransportPolicy,hybridCollection:true,hybridTransportPolicy:collectionPolicyFor({transportMode:HYBRID_MODE}),adaptiveConditionQueue:true,conditionScopedStops:true,channelAcquisition,structuredDataCollection:true,structuredExecutionPlan:true,structuredTargetRounds:true,zhaopinCollection:true,mohrssHttpData:true,unifiedKnowledge:true,nativeCollection:true,optionalExports:true,automaticPartialDelivery:true,retiredChannels:[...retiredCollectionChannels],channelFailureIsolation:true,publicAllKeywords:true,bossCollection: false, job51Collection: true, jobonlineCollection: true, liepinCollection: false, publicChannelCheckpoints: true, nativeDatasets: true, platformLogin: false, aiLabeling: false, labelReview: false, labelPacing: false, resourceRouting: true, insightSelection: true, taskInsightTransfer: true, finalDatasetCatalog: true }, activeCount: new Set([...active.keys(),...pipelineRuns.runs.keys(),...startingStages,...singleRuns]).size });
     }
     // Retired workflows: reject every method before body parsing or side effects.
     if (/^\/api\/(?:platforms|labels)(?:\/|$)/.test(pathname) || /^\/api\/tasks\/[^/]+\/login\/?$/.test(pathname)) {
@@ -1100,7 +1127,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 201, { task: await createTask(await bodyJson(req)) });
     }
     if (req.method === 'GET' && pathname === '/api/tasks') {
-      return json(res, 200, { tasks: await Promise.all(tasks.filter(task => !task.archived).map(publicTask)), activeCount: new Set([...active.keys(),...pipelineRuns.runs.keys(),...startingStages]).size });
+      return json(res, 200, { tasks: await Promise.all(tasks.filter(task => !task.archived).map(publicTask)), activeCount: new Set([...active.keys(),...pipelineRuns.runs.keys(),...startingStages,...singleRuns]).size });
     }
     const taskResourceMatch = pathname.match(/^\/api\/tasks\/([^/]+)$/);
     const goalMatch=pathname.match(/^\/api\/tasks\/([^/]+)\/goal$/);
@@ -1362,7 +1389,8 @@ const server = http.createServer(async (req, res) => {
         return json(res,202,{message:'已提交人工确认；程序将检查当前搜索页，验证通过后继续同一会话'});
       }
       if (action === 'run') {
-        if (active.has(id) || pipelineRuns.has(id) || startingStages.has(id) || ['running', 'stopping'].includes(task.status)) throw new Error('该任务已有程序正在运行或正在检查启动条件');
+        await reconcileTaskExecution(task);
+        if (hasTaskExecution(id) || ['running', 'stopping'].includes(task.status)) throw new Error('该任务已有程序正在运行或正在检查启动条件');
         channelVerification.assertAvailable(task);
         const { stage = 'all', resumeFrom = '' } = await bodyJson(req);
         if(stage==='all'||['public','zhaopin','yupao','boss'].includes(stage)){
@@ -1389,7 +1417,11 @@ const server = http.createServer(async (req, res) => {
         if(running&&!running.control?.gracefulStopSupported)return json(res,409,{error:'当前阶段尚不支持平滑暂停，未强制中断；请等待该阶段完成后重试。'});
         const cancelledPipeline=pipelineRuns.cancel(id);
         if (!running){
-          if(!cancelledPipeline)return json(res,409,{error:'任务当前未运行'});
+          if(!cancelledPipeline){
+            if(hasTaskExecution(id))return json(res,409,{error:'当前正在准备或保存数据，暂不可暂停；请等待收尾完成。'});
+            await reconcileTaskExecution(task);
+            return json(res,200,{ok:true,alreadyStopped:true,message:task.status==='failed'?task.message:'本轮执行已结束，无需重复暂停；状态已刷新',task:await publicTask(task)});
+          }
           await setTask(id,{status:'paused',pipeline:false,message:'已暂停，后续轮次不会启动；已保存数据和断点保留'});
           return json(res,202,{ok:true,message:'已暂停流水线'});
         }
@@ -1403,7 +1435,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { ok: true });
       }
       if (action === 'archive') {
-        if (active.has(id)||pipelineRuns.has(id)||startingStages.has(id)) throw new Error('请先暂停任务');
+        if (hasTaskExecution(id)) throw new Error('请先暂停任务');
         if(Object.keys(channelVerification.status(id)).length)throw new Error('请先完成验证或关闭该任务的验证窗口');
         task.archived = true;
         await saveTasks(tasks);
@@ -1443,6 +1475,7 @@ server.listen(port, host, () => {
   setInterval(checkEmptyJdCleanup,60000).unref();checkEmptyJdCleanup();
   startBackgroundUieWatchdog(dataDir);
   startSemanticIndexWatchdog(dataDir);
+  startInterviewIndexWatchdog(dataDir);
   consultationPreparation.start();
   handleKnowledge.processing.startAutomatic();
   insightQueryStore.start();

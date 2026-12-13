@@ -1,3 +1,4 @@
+import { qwenServiceOrigin } from './qwen-service-origin.mjs';
 import {classifierTestMetrics} from '../job_collector_ui/public/classifier-metrics.js';
 import {createSamplingCheckpoints,samplingCheckpointIdentity} from './training-sampling-checkpoint.mjs';
 import fs from 'node:fs/promises';
@@ -22,7 +23,7 @@ import {readLibraryTrainingPool} from './insight-training-retrieval.mjs';
 import {createTrainingSemanticRecall,selectSemanticTrainingSamples} from './training-semantic-recall.mjs';
 import {classifierStorageDirectory,classifierRetirements,isClassifierRetired,retireClassifier} from './classifier-retirement.mjs';
 
-export const QWEN_ENDPOINT='https://llm-w9jb83fq7jia0ok4.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions';
+export const QWEN_ENDPOINT=qwenServiceOrigin + '/compatible-mode/v1/chat/completions';
 export const QWEN_MODEL='qwen3.8-flash';
 export const QWEN_PRICING=Object.freeze({input_per_million:.8,output_per_million:2.7,cached_input_per_million:.1});
 const root=path.resolve(import.meta.dirname,'..');

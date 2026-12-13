@@ -28,12 +28,12 @@ test('preparation creates from new material without needing a matching run; malf
  bad=true;const failed=await service.prepare({state,body:{message:'补充',resume:'SQL'},selection:{action:'merge'}});
  assert.equal(failed.status,'failed');assert.equal(state.workspace.profileVersion,first.current.version);assert.equal((await service.library.get(first.current.profile_id)).hash,first.current.hash);assert.equal(calls,3);
 });
-test('catalog ambiguity asks once; explicit selection has no parsing calls; unknown identity cannot write',async()=>{
- const service=createProfilePreparation({directory:dir(),legacy:{list:async()=>[]},modelFactory:()=>{throw Error('must not call');}});
+test('semantic ambiguity cannot be bypassed by a proposed ID; verified selection preserves identity',async()=>{
+ const service=createProfilePreparation({directory:dir(),legacy:{list:async()=>[]},modelFactory:()=>({request:async(_prompt,data)=>data.message==='实习版'?{kind:'matched',reference:'实习版',profile_ids:[data.proposed_profile_id]}:{kind:'ambiguous',reference:data.reference,profile_ids:data.profiles.map(p=>p.profile_id)},status:async()=>({usage:{}})})});
  const a=await service.library.create({name:'智能体实习版',role:'智能体',profile:profile('Python')}),b=await service.library.create({name:'智能体正式版',role:'智能体',profile:profile('Java')});
  const state={};const ambiguous=await service.prepare({state,body:{message:'用智能体那份'},selection:{action:'select',reference:'智能体'}});assert.equal(ambiguous.candidates.length,2);assert.equal(state.workspace.profileId,undefined);
  const unsafe=await service.prepare({state,body:{message:'用智能体那份'},selection:{action:'select',reference:'智能体那份',profile_id:a.profile_id}});assert.equal(unsafe.status,'clarification');assert.equal(unsafe.candidates.length,2);
- const selected=await service.prepare({state,body:{message:'实习版'},selection:{action:'select',profile_id:a.profile_id}});assert.equal(selected.current.profile_id,a.profile_id);
+ const selected=await service.prepare({state,body:{message:'实习版'},selection:{action:'select',profile_id:a.profile_id,reference:'实习版'}});assert.equal(selected.current.profile_id,a.profile_id);
  await assert.rejects(service.prepare({state,body:{message:'改'},selection:{profile_id:randomUUID(),action:'update'}}),/不属于/);
  assert.equal((await service.library.get(b.profile_id)).hash,profileHash(profile('Java')));
 });
@@ -56,8 +56,7 @@ test('ambiguity followup retains the original per-target cities and desired matc
  const validated=validateRecognizedIntent(candidate,{message:'用实习版',state});assert.deepEqual(validated.career_plan.targets[0].filters.city,['深圳']);
  assert.throws(()=>validateRecognizedIntent({...candidate,targets:[{...candidate.targets[0],filters:{city:['广州']}}]},{message:'用实习版',state}),/region_not/);
 });
-test('historical selection cannot fall back to an ordinary rematch of current profile',()=>{
- assert.throws(()=>validateRecognizedIntent({type:'profile',steps:[{operation:'rematch'}]},{message:'用上次修改前的智能体画像再看看'}),/historical_selection/);
+test('structured historical selection preserves the model-selected version',()=>{
  const result=validateRecognizedIntent({type:'profile_library',action:'select',version:'previous',rematch:true},{message:'用上次修改前的智能体画像再看看'});assert.equal(result.profile_library.selection.version,'previous');
 });
 test('current project title plus source evidence can supply a skill absent from the skills array',()=>{
@@ -68,14 +67,15 @@ test('new intent types and career profile selector accept identity/version and r
  const v=validateRecognizedIntent({type:'profile_library',action:'list'},{message:'我存了哪些画像'});assert.equal(v.profile_library.selection.action,'list');
  assert.throws(()=>validateRecognizedIntent({type:'profile_library',action:'replace',sql:'DROP'},{message:'替换'}),/invalid_profile/);
 });
-test('explicit independent creation, replacement and save-only requests cannot be routed to merge or matching',()=>{
- const state={has_profile_material:true};
- assert.throws(()=>validateRecognizedIntent({type:'profile_library',action:'update'},{state,message:'这是另一份简历，其他那份留着'}),/requires_create/);
- assert.throws(()=>validateRecognizedIntent({type:'profile_library',action:'create'},{state,message:'替换爬虫版，别合并'}),/requires_replace/);
- assert.throws(()=>validateRecognizedIntent({type:'profile_library',action:'create',rematch:true},{state,message:'只保存，不用匹配'}),/readonly_no_matching/);
- const result=validateRecognizedIntent({type:'profile_library',action:'create'},{state,message:'单独新建，只保存'});
- assert.equal(result.profile_library.selection.action,'create');
+test('structured material selection preserves create/replace/save-only without lexical overrides',()=>{
+ const state={attachments:[{id:'upload',text:'简历内容'}],has_profile_material:true},profile_input={material_ids:['upload'],use_message:false};
+ for(const action of ['create','replace']){
+  const result=validateRecognizedIntent({type:'profile_library',action,rematch:false,profile_input},{state,message:'按本轮需求处理材料'});
+  assert.equal(result.profile_library.selection.action,action);assert.equal(result.profile_library.rematch,false);
+ }
+ assert.throws(()=>validateRecognizedIntent({type:'profile_library',action:'create'},{state,message:'本轮材料'}),/input_required/);
 });
+
 test('known legacy select/rematch envelopes preserve identity and city but reject conflicting IDs or unknown operations',()=>{
  const id=randomUUID();
  const result=profileStepsToLibrary({type:'profile',steps:[{operation:'select',profile_id:id},{operation:'rematch',target_roles:['智能体'],filters:{city:['深圳']}}]});

@@ -1,0 +1,548 @@
+[
+  {
+    "file": "job_collector_ui/backend/worker.py",
+    "sha256": "9f847f8d9e7904954ee2d22f055713ba9a0df9e8fec9e467100fb33247f26fc9",
+    "previous": [
+      "03bcba27de4772acf0f8b015cb59a83e9f3abf614740e382ab956376297d2fa2"
+    ]
+  },
+  {
+    "file": "job_collector_ui/public/app.js",
+    "sha256": "40ffb60affe92b090eb4badfbf0f8bc4ba2ffe91a3f541c1a8fba899b6a620bb",
+    "previous": [
+      "40ffb60affe92b090eb4badfbf0f8bc4ba2ffe91a3f541c1a8fba899b6a620bb",
+      "36947ef70da5e33837e517a45b15673a54f29b34e8c7d04428abe31449e3c4db"
+    ]
+  },
+  {
+    "file": "job_collector_ui/public/assistant-composer.css",
+    "sha256": "03db8bd483a3c37b3419e24d633d7833178beeee7096a5fc766ab1cc2646b010",
+    "previous": [
+      "b75a213fae0f966c8cddef848e197f41b354248d17d93bde40ac0624cc331b69"
+    ]
+  },
+  {
+    "file": "job_collector_ui/public/assistant-insight-blocks.css",
+    "sha256": "02450ef80f22319e8a81c5f0ce5447056e2be9ed350c109296a618a0eb83b904",
+    "previous": [
+      "fbeebc1bc02f1ab78922a295e1d49d2a393388f747e3fb263c751686a5787a82"
+    ]
+  },
+  {
+    "file": "job_collector_ui/public/assistant-insight-blocks.js",
+    "sha256": "1d98e17372db4cc1577423e16885de5c59cb13c58ddb6ed573fe2af05a734d0b",
+    "previous": [
+      "d8df8e599bb944e16781e3e076e633ee195ae1bae371a1590710756885162d55"
+    ]
+  },
+  {
+    "file": "job_collector_ui/public/assistant-live-run.js",
+    "sha256": "f4d448fb72ad335c83c92623d4a11146810b28dd94b3a8b7522e8a0814ec1a93",
+    "previous": [
+      "e167be4992dde29f83b51d9195f2e139553cb63cc3a187f8618351ed8b5adcdc"
+    ]
+  },
+  {
+    "file": "job_collector_ui/public/assistant-markdown.js",
+    "sha256": "48bb9efa325cea0bda9cf3b2a177a8149a91a35e83985a0ef0f54d56d8307f75",
+    "previous": [
+      "8eed20fe5267cedf929d38279ccac999ec342cb428f95818264dece9785d75fa"
+    ]
+  },
+  {
+    "file": "job_collector_ui/public/assistant-materials.css",
+    "sha256": "c4cb563a917fe5b271fbd2bd422731ae7e6016b5d69d2395d5768dc34bde5284",
+    "previous": [
+      "76f80916b18365c17669ac5f7c012d74abe4e0afc9ef955805f72f38b7f31bb4"
+    ]
+  },
+  {
+    "file": "job_collector_ui/public/assistant-materials.js",
+    "sha256": "8a0d52a132e96d02674891f4d218cf7ec070f2f1284e2b4d2355df43b3641528",
+    "previous": [
+      "7aa2ebd0aeee71d86ae059029e8ebf45625b41c1b3db2b2f416e7e2f9b9094f1"
+    ]
+  },
+  {
+    "file": "job_collector_ui/public/assistant-message-editor.js",
+    "sha256": "6ef48f0e7d84997124f0698ef8cd554579719110393c2a594aa874bb9e0f3384",
+    "previous": [
+      "32d32fbcebba3aa2778ac5e34907e19eb753bb120f7b41d0b0becacfb9a8d877"
+    ]
+  },
+  {
+    "file": "job_collector_ui/public/career-workspace.css",
+    "sha256": "660a09adb211837b095340b9ca4cfa57743139178a9a4f67ba291d7f0a2b1b5a",
+    "previous": [
+      "5678f26697c8c3ede87585dc9b203e909b67ee8e468198347f814304802c512d"
+    ]
+  },
+  {
+    "file": "job_collector_ui/public/career-workspace.js",
+    "sha256": "919788b5faff9db4f7613bf8fc977e1d6d87c768e338920e6fe8e51c77aa503a",
+    "previous": [
+      "b5123eaf1de546343dd548996985d765b8a5749194e516d689b536c88eda5c58"
+    ]
+  },
+  {
+    "file": "job_collector_ui/public/collection-progress.js",
+    "sha256": "93778fb5a03026d15b62b8d69a6122c4b60f67cc9664077290f34f0d917a2cb2",
+    "previous": [
+      "93778fb5a03026d15b62b8d69a6122c4b60f67cc9664077290f34f0d917a2cb2",
+      "aad9ede7a98a5a519618093d0544bbd65cf876146db292d9f01e25bffe72d6e0"
+    ]
+  },
+  {
+    "file": "job_collector_ui/public/consultation-preparation.js",
+    "sha256": "a6fb36b8c0460475c2e5979633137f52beaa04e7077423d237746234a0d51cb7",
+    "previous": [
+      "13be5ca41c575ac0e5699c967b51e67fb8b025b21d347e17739a4c275721de5e"
+    ]
+  },
+  {
+    "file": "job_collector_ui/public/history-sidebar-resize.js",
+    "sha256": "aab884a7be8e13a9994bec58eb63e121658f40ba39b47deab626e89ad64c1fe0",
+    "previous": [
+      null
+    ]
+  },
+  {
+    "file": "job_collector_ui/public/index.html",
+    "sha256": "c569e80fc0f2170139f41513186b288010117dad0bf83ec5fb885ae8d170e482",
+    "previous": [
+      "1412ecb909681dd6227a8e4925ae1e77100ff48fef99e82af10a844a67fe5d0f"
+    ]
+  },
+  {
+    "file": "job_collector_ui/public/job-assistant.js",
+    "sha256": "b1930d907b03c9d56c08ae86d31d76c5176a084067a6480faeb1f912a12db6e4",
+    "previous": [
+      "a1eec37fa326291f6159fd33150092bf8653603b1ec3ae943a35013d973b3a1e"
+    ]
+  },
+  {
+    "file": "job_collector_ui/public/job-source-browser.js",
+    "sha256": "d9fcea4fb3f1256b6940ceb3d5e763d680fda47ef78adde2e896bbf24d1a3010",
+    "previous": [
+      "2f45b3391fa1c1f9563621a991b0bd4e2422a2d58cea39feaa5ce63362384725"
+    ]
+  },
+  {
+    "file": "job_collector_ui/public/profile-panel.js",
+    "sha256": "c313d4d5021053b3f8aa51db3bf01382e3edecbe51320a3b5c701a7f930f28d9",
+    "previous": [
+      null
+    ]
+  },
+  {
+    "file": "job_collector_ui/public/styles.css",
+    "sha256": "0250e403ebad3dc4c5c2c7dad6001f736bf09179cfa659868511c0266b8663ff",
+    "previous": [
+      "db88dc86538344eae48138d960eb78fd3620ad2229f0fa65ad167204a3a2f1b9"
+    ]
+  },
+  {
+    "file": "job_collector_ui/server.mjs",
+    "sha256": "6ff1bbe36301d554a4bff1c12c0bae8201fcf7b5b1438e44bed57706f5d2dec1",
+    "previous": [
+      "6ff1bbe36301d554a4bff1c12c0bae8201fcf7b5b1438e44bed57706f5d2dec1",
+      "74e7f23bce4270bf4c66dcda6568c66a555ad9bd7c59acbb4feb6b29d57c33d3"
+    ]
+  },
+  {
+    "file": "package-lock.json",
+    "sha256": "ef634743286d9e82085ba707e0ac4fcc8d5cb19b044e74e9187ffc18c568312d",
+    "previous": [
+      "bd2ac8c9d8ad9dfe3546a8dbba4102144f4acd71daf45b01c62e6492683fd490"
+    ]
+  },
+  {
+    "file": "package.json",
+    "sha256": "a54919ede728ec9393b0cf4018980ea2780c29a7cfaf4f20423441c694312780",
+    "previous": [
+      "b32b22e97f2642011776a401b1a761d42fe0acf51fbee0514390c3253165453d"
+    ]
+  },
+  {
+    "file": "work/assistant_context.mjs",
+    "sha256": "dcabbbd3f76698dbdb2ad84cca69408eeaafb99af2ba39b32d7242e0075f5144",
+    "previous": [
+      "583e69e6dff5881554c62703ac1343410c9c828c2abe8065353c2f6273dbe4ac"
+    ]
+  },
+  {
+    "file": "work/assistant_diagnostics.mjs",
+    "sha256": "8e49e1b611840297e554893b8df33975314b2523b2c9eb2b9e11731231911464",
+    "previous": [
+      null
+    ]
+  },
+  {
+    "file": "work/assistant_material_agent.mjs",
+    "sha256": "67dec3a2285b2de92b23b65f0ed600cbc13ecd1fec537d27df5d8b173d09f8c6",
+    "previous": [
+      "0d7bd4036a63de84c5d94008d24df12132215389e7ded5306c69cf67d33ea8cc"
+    ]
+  },
+  {
+    "file": "work/assistant_message_revision.mjs",
+    "sha256": "b15a027d6747c479f7fb904eb19879b14e5d41af2de6948ebccf711b7911d258",
+    "previous": [
+      "0049aef993a288141ed877422e44987dc235a1af6484710e1beec21277830925"
+    ]
+  },
+  {
+    "file": "work/assistant_observability.mjs",
+    "sha256": "8372e5ecd70bad44ec2e1016e490294c2bb8fd048f95c408fdefd809cae6551a",
+    "previous": [
+      "affed72d09cfd9a77a4dd7c4195477fd3b599062bfde95a70317809441d100b7"
+    ]
+  },
+  {
+    "file": "work/assistant_request_input.mjs",
+    "sha256": "feb9a4dbbab5ee550d2db6475cdc66619a73db9fabd0ff8f36ad0b90bbd693cc",
+    "previous": [
+      null
+    ]
+  },
+  {
+    "file": "work/assistant_request_pipeline.mjs",
+    "sha256": "f980cdb9edb1afdb991b52595930e3748f49ab75feb25a9a0a382e0c1af17e1d",
+    "previous": [
+      null
+    ]
+  },
+  {
+    "file": "work/assistant_user_tasks.mjs",
+    "sha256": "333a4a3ef3bbf81063cce8faabdf45312285df84fa80c9372f53f9aed044a972",
+    "previous": [
+      "d4efbca486ea296dee7e76b1878993781677241ea2971dc3545ef12d2e4e5c66"
+    ]
+  },
+  {
+    "file": "work/career_plan_contract.mjs",
+    "sha256": "8b1394724aa64c18b01ab8f65adb61e4c1132fd3338a692059f628b79c8d1a2c",
+    "previous": [
+      "edaa61e197d4d57007ba0a27bbf1c8181b1e4f1c1955d46c32d01771e113da45"
+    ]
+  },
+  {
+    "file": "work/career_workspace.mjs",
+    "sha256": "c391b1b7fecaf4427171086afcf9e862fc8e977f849ed00d79fcd7e5801c0b9f",
+    "previous": [
+      "38e2d30852571e8b577006b4bea916710607c1f95029a9f69379e277eedb298e"
+    ]
+  },
+  {
+    "file": "work/collection_task_lifecycle.mjs",
+    "sha256": "67c825b3a40038f4b71a83ec05218f703336ab2439e153bf19fbfa0818dbfbc7",
+    "previous": [
+      "67c825b3a40038f4b71a83ec05218f703336ab2439e153bf19fbfa0818dbfbc7",
+      null
+    ]
+  },
+  {
+    "file": "work/compact_processing_cache.mjs",
+    "sha256": "84ee78b74f5f65d0c2f1f2bc566371e1add0e3a5226bdf31825845d46f7cd1e6",
+    "previous": [
+      "84ee78b74f5f65d0c2f1f2bc566371e1add0e3a5226bdf31825845d46f7cd1e6",
+      null
+    ]
+  },
+  {
+    "file": "work/consultation-answer.mjs",
+    "sha256": "a34220e28589bd4fb3ff03e8103054b7a06c1f670afd486f862bf9f918794715",
+    "previous": [
+      "fb3526f5db09f4d33ea1a34416d6d92467de770d47e98dc096385243658c6c03",
+      "51e96977b74aff903ff73e2f558c5b642baa27b66be8e4448787eb0b324ce1ec"
+    ]
+  },
+  {
+    "file": "work/consultation-preparation.mjs",
+    "sha256": "36a5ad93ff530425c84a63131918e37eebd3aa3f720801d3c3dadc4864de326b",
+    "previous": [
+      "04e74a95ccee44e552cc5b44192111cf110ba3c72000f0d79c4d4b8219001643"
+    ]
+  },
+  {
+    "file": "work/insight-query-agent.mjs",
+    "sha256": "19fdd7285de7f97e32b6d7d542ee6ade8d648b3d609c10975636ea0e23109422",
+    "previous": [
+      "697117d670e9012dd649378bea08685b7df0c147146f7a29114ed92c2e3b2677"
+    ]
+  },
+  {
+    "file": "work/insight-query-graph.mjs",
+    "sha256": "d60cc4725145a1492760985ceb8c4e55be670dbc9591969b8ee27d3102736343",
+    "previous": [
+      "1e084c5c6b6d009730b69bf0c30c106ad8f26f80ed257e37dd0a9e83606081d7"
+    ]
+  },
+  {
+    "file": "work/insight-query-plan.mjs",
+    "sha256": "8fcde544d70a4f3e6caf267ab56fe39d62eeb06d9ce4fa9689cb4c0016cb4a19",
+    "previous": [
+      "7efdfa9a062908ef23be71ecb4722b6cbb66c400cb6077b753dd2dd533651370"
+    ]
+  },
+  {
+    "file": "work/insight-query-store.mjs",
+    "sha256": "378b3a72eba7dc8fd61fcde7c3ef0e53c3f2107f586cc6aec897f3a91c106a0b",
+    "previous": [
+      "5a27eda01ab045ff6d2c79fe94733ae97252c0e7f7a72e5445e48dd168267336"
+    ]
+  },
+  {
+    "file": "work/insight-supervised.mjs",
+    "sha256": "c7a489ac49faa724429ae9fc6c8a513c8bd7fe2846f2aad7520c5c6e2c517dc6",
+    "previous": [
+      "750d0fc24bcd80934db6b645e70e602763ad0d9190ce9e9902f4c3b1247a6e12"
+    ]
+  },
+  {
+    "file": "work/insight-task-agent.mjs",
+    "sha256": "e950c5d8edad740ea82eebf290f3eda0eaa9dfd4b2135bdf45681db90d1ffcbe",
+    "previous": [
+      "f7760b4e01d43d250a83af065a73bc0f2308aace7d2a61639fed172834b4cad9",
+      "5d9f444d05efbb1f69e6f7f9d7d03f712acdbe9c4baa82d0d49d05fccaadb78a"
+    ]
+  },
+  {
+    "file": "work/interview-answer.mjs",
+    "sha256": "9f4c4c0bb2722555c57fefaa3fe583416837b7013ee929c65ff15118a9795e03",
+    "previous": [
+      null
+    ]
+  },
+  {
+    "file": "work/interview-dedup.mjs",
+    "sha256": "4d7f25eae31c902d9d163d7ec933be2889f94d3f990288a6be19f263f5366d37",
+    "previous": [
+      "4d7f25eae31c902d9d163d7ec933be2889f94d3f990288a6be19f263f5366d37",
+      null
+    ]
+  },
+  {
+    "file": "work/interview-hybrid-index.mjs",
+    "sha256": "5534d3211926f7c55cc657dea0fc0d4afc69b4023f336044853d5fa4adcce771",
+    "previous": [
+      "5534d3211926f7c55cc657dea0fc0d4afc69b4023f336044853d5fa4adcce771",
+      null
+    ]
+  },
+  {
+    "file": "work/interview-index-worker.mjs",
+    "sha256": "85701989496ee8e82b280fde1aeef198393b053f41d2b869342def952371a497",
+    "previous": [
+      "85701989496ee8e82b280fde1aeef198393b053f41d2b869342def952371a497",
+      null
+    ]
+  },
+  {
+    "file": "work/interview-request.mjs",
+    "sha256": "7111861a261e849c2b451ac41048eb652319faabc4d43c8773719528508cd63f",
+    "previous": [
+      null
+    ]
+  },
+  {
+    "file": "work/interview-retrieval.mjs",
+    "sha256": "da5c6e23aca92a134e3e217d947e5d8e3f4fb87b845a75320a6e8c89edc07429",
+    "previous": [
+      "da5c6e23aca92a134e3e217d947e5d8e3f4fb87b845a75320a6e8c89edc07429",
+      null
+    ]
+  },
+  {
+    "file": "work/job_assistant_chat.mjs",
+    "sha256": "56a1d487ddaf023d27d2f40d41ef5ee523cc2a53d09f6ca9010a1ab34e7c0e07",
+    "previous": [
+      "144b87b00457441060ca658315e9de5486f033664716f3665354bd89bdf04983",
+      "61229fa121e72d22c10ec20a94efaa58ffc40077e59da09c1dc93a39aa8aa66b"
+    ]
+  },
+  {
+    "file": "work/job_assistant_http.mjs",
+    "sha256": "bee9877adf159ef5bf4b46f13b75caafe96b602d1672c0dac72150017b011d4f",
+    "previous": [
+      "89cb431f7b44ccaadd023b17fa6cc7d4a1efaa3769e8b2d3addc7165d2f15b85"
+    ]
+  },
+  {
+    "file": "work/job_assistant_intent_api.mjs",
+    "sha256": "a06fd0fe55a33aa3f082962ad86f0923a53a8e49ba0386cf584888eef1ab232a",
+    "previous": [
+      "d717af92e709ba0d7c4c571ffc365434144669ccec0b53c6727f5d4c893df527"
+    ]
+  },
+  {
+    "file": "work/job_assistant_interviews.mjs",
+    "sha256": "2fa630e955ea9707a8abfc9914097d29a96966c1e7f1c4bff06bd3b0e2045f8b",
+    "previous": [
+      "1c65be010e9c1367a94a1d0f790502277f9cfdb7cc35fc6315e4d1cfa3cdf840",
+      "76b1f48b26eb3b609aca8c7f5ece2a5d71401b76080eac5ac74504a6127869ab"
+    ]
+  },
+  {
+    "file": "work/job_assistant_service.mjs",
+    "sha256": "87c06d0322bb5bcc6be861abd7c702e2b0ccd73a64b4560999be0c5cb4742b72",
+    "previous": [
+      "87c06d0322bb5bcc6be861abd7c702e2b0ccd73a64b4560999be0c5cb4742b72",
+      "3c7b19aa570d3fb569aa69fa7c080199b4c71e1a3b6f7e35e81b0c34028e5dfa"
+    ]
+  },
+  {
+    "file": "work/job_deletion.mjs",
+    "sha256": "7c2608889ea43f611fdc44984f94e2e22bef477c0485e89c13b5da9ce30274d2",
+    "previous": [
+      "7c2608889ea43f611fdc44984f94e2e22bef477c0485e89c13b5da9ce30274d2",
+      "78a59b78aeb5462fa8fd055bd784d2919b2edb48a51b40d4e7df42a21bc292fb"
+    ]
+  },
+  {
+    "file": "work/job_processing.mjs",
+    "sha256": "21681461a0c144b60c4fa3fc3ba14fb0f09cc891d13957547e8949901f8e766c",
+    "previous": [
+      "21681461a0c144b60c4fa3fc3ba14fb0f09cc891d13957547e8949901f8e766c",
+      "d3bfd094b6eabd704aa2d8af35cda4b18a4ee7c49786db62257b96f2987fd84c"
+    ]
+  },
+  {
+    "file": "work/job_processing_cache.mjs",
+    "sha256": "42d1b6c777ab05193ed446b1eeb3381d2f33b5009c388ae9aa553b18efec1975",
+    "previous": [
+      "42d1b6c777ab05193ed446b1eeb3381d2f33b5009c388ae9aa553b18efec1975",
+      "d1d74668b42b0c29923c4a2965f92e9c34f4e67348dc38497745c52e2220c7f6"
+    ]
+  },
+  {
+    "file": "work/matching_embeddings.mjs",
+    "sha256": "42402a869e486f0d140901ff1ff6f47322d0df1845b0f13af9ac8a29041c7d6c",
+    "previous": [
+      "854fa9dc6c410b651ba4dce04030cdedc577421db9717d4f285c489e554e9dd5"
+    ]
+  },
+  {
+    "file": "work/mixed-career-agent.mjs",
+    "sha256": "906c0309ca112437cd8e6ed35fad4bb70be820a25d3e021c9eeef51dbdf9cd0b",
+    "previous": [
+      "2dc65a716a6a77ced9bac6cf114538e2674f293afa3c5cad5d9e15524a3a6db0"
+    ]
+  },
+  {
+    "file": "work/model_usage.mjs",
+    "sha256": "99090fe9cd3a22ec89ab18be56615261d940b626ac31752a545f1d23f97a33a1",
+    "previous": [
+      "99090fe9cd3a22ec89ab18be56615261d940b626ac31752a545f1d23f97a33a1",
+      "869abdddbe9f58935fa4bf7ef7407a115acbbdb5c9f354f0f5c4c75484367e58"
+    ]
+  },
+  {
+    "file": "work/nowcoder_interviews.mjs",
+    "sha256": "36c87857362bfdd81d8741978f007776dfc44f0331207283bc47af272763785b",
+    "previous": [
+      "36c87857362bfdd81d8741978f007776dfc44f0331207283bc47af272763785b",
+      "4b939a3a3db6ac850be3df973f1ac5293f6dbecdff599207e455bdea56666b31"
+    ]
+  },
+  {
+    "file": "work/processing_cache_compaction.mjs",
+    "sha256": "51a5f1de9bcbdca5d206529cead8be298836cca8888909ec224bd303d5370d9b",
+    "previous": [
+      "51a5f1de9bcbdca5d206529cead8be298836cca8888909ec224bd303d5370d9b",
+      null
+    ]
+  },
+  {
+    "file": "work/processing_cache_schema.mjs",
+    "sha256": "b71cf326b9184dea43ee5aa53039d416f3ff32420c4c160174420828d316a4c1",
+    "previous": [
+      "b71cf326b9184dea43ee5aa53039d416f3ff32420c4c160174420828d316a4c1",
+      null
+    ]
+  },
+  {
+    "file": "work/profile_binding.mjs",
+    "sha256": "615cb16b45df3cfe38ff0f37f86bfff34b0ef3ecba8d19d7f602b458b2a043b2",
+    "previous": [
+      null
+    ]
+  },
+  {
+    "file": "work/profile_choices.mjs",
+    "sha256": "96fd37e0280ea77cff58e0cfb0e438dd0aa26f924e7262e5d21cf73700fc5661",
+    "previous": [
+      null
+    ]
+  },
+  {
+    "file": "work/profile_deletion.mjs",
+    "sha256": "8d6a0dd991e0719eb3fdf8ca710c224bea05b33668af2683f91696668bb4e6c6",
+    "previous": [
+      null
+    ]
+  },
+  {
+    "file": "work/profile_library.mjs",
+    "sha256": "5f33a6af19ce0cf2ed96132ea8f60e3c025868941b701a22c3f5f45245bd79c1",
+    "previous": [
+      "45f6a4c87616b571c26158027a56cbcf9130ca948c10c935cc6f7b5e919e5d4c"
+    ]
+  },
+  {
+    "file": "work/profile_library_contract.mjs",
+    "sha256": "78a4bd6d04fc87e6a01bdb09b637b21dcbc2edb51ac958a39d72397205117ac7",
+    "previous": [
+      "60076ee835ba1172a15cc816dbb74c0c758e288205237541398d3b4b449b766a"
+    ]
+  },
+  {
+    "file": "work/profile_panel.mjs",
+    "sha256": "7477b690eeab0fa9b3ed404fa4d628c178d3d1b148021fb9c1c9f33a773841c1",
+    "previous": [
+      null
+    ]
+  },
+  {
+    "file": "work/profile_preparation.mjs",
+    "sha256": "a57b10456bc84b559fa9022b231265e7e0c76ba46ec5f5f41114a28f1e7f53ae",
+    "previous": [
+      "cbe3ac4c25c1116269901df71f03c3dede523d0a278ec3c790459399a2c57dfa"
+    ]
+  },
+  {
+    "file": "work/profile_reference.mjs",
+    "sha256": "28816d9af3d69ad497e6e63c5b932b6354b052446630ee85847f215ccd2feb32",
+    "previous": [
+      null
+    ]
+  },
+  {
+    "file": "work/profile_request.mjs",
+    "sha256": "3c5cc231be1e0f95124460ff3d1fbed62a81fcbb9a7f03a9a01a9f7654f63deb",
+    "previous": [
+      "1edebd2a11281df00c029d22212a363f86f481043d38a2eadceaca0d3f3eb644"
+    ]
+  },
+  {
+    "file": "work/qwen-service-origin.mjs",
+    "sha256": "331653e645170799875691af03376241f008e6fe0fdbddeaedd22c3be23a8a50",
+    "previous": [
+      null
+    ]
+  },
+  {
+    "file": "work/resume_matching_contract.mjs",
+    "sha256": "4848f4b4f2063edae66cb8a6f491ab3aa15d879e144f6c919e0b97db471d1825",
+    "previous": [
+      "74bdb7b49300b86e084692a3377519597dc270dec0981de4c615dc2c7d55d46d"
+    ]
+  },
+  {
+    "file": "work/training-readiness-summary.mjs",
+    "sha256": "1f4052e13cf9848b5a3d9250def49748bf34f149ff2d2c931c225d9d151a5320",
+    "previous": [
+      null
+    ]
+  }
+]

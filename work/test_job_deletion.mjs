@@ -10,6 +10,7 @@ import {createAssistantSessionStore} from './job_assistant_sessions.mjs';
 import {randomUUID} from 'node:crypto';
 import http from 'node:http';
 import {createKnowledgeHandler} from './job_knowledge_http.mjs';
+import {ensureProcessingSchema} from './processing_cache_schema.mjs';
 const base='E:/Codex/work/2026-12-06-job-deletion-tests';fs.mkdirSync(base,{recursive:true});
 const key='K'+ 'a'.repeat(24),other='K'+'b'.repeat(24);
 function fixture(){
@@ -38,10 +39,16 @@ function fixture(){
 }
 test('confirmed posting deletion cascades, preserves other platform/same-JD record, blocks reimport and is idempotent',async()=>{
  const f=fixture();try{
+  const cachePath=path.join(f.dir,'cache','processing.sqlite'),cache=new DatabaseSync(cachePath);ensureProcessingSchema(cache);
+  for(const k of [key,other]){cache.prepare('INSERT INTO processed_versions VALUES(?,?,?,?)').run(k,'v','rules','{}');cache.prepare('INSERT INTO run_members VALUES(?,?,?,?,?)').run('batch',k,'v','rules',1);}cache.close();
   await assert.rejects(f.service.remove({key,content_hash:'v'}),/确认/);
   await assert.rejects(f.service.remove({key,content_hash:'stale',confirmed:true}),/变化/);
   assert.equal(f.service.preview(key).title,'待删除岗位');
   const result=await f.service.remove({key,content_hash:'v',confirmed:true});assert.equal(result.status,'deleted',JSON.stringify(result));
+  const checked=new DatabaseSync(cachePath);
+  try{for(const table of ['processed_versions','run_members']){assert(!checked.prepare(`SELECT 1 FROM ${table} WHERE job_key=?`).get(key));assert(checked.prepare(`SELECT 1 FROM ${table} WHERE job_key=?`).get(other));}
+    checked.prepare('INSERT INTO processed_versions VALUES(?,?,?,?)').run(key,'v','rules','{}');assert(!checked.prepare('SELECT 1 FROM processed_versions WHERE job_key=?').get(key));
+  }finally{checked.close();}
   assert(!f.db.prepare('SELECT 1 FROM jd_source_jobs WHERE job_key=?').get(key));assert(f.db.prepare('SELECT 1 FROM jobs WHERE job_key=?').get(other));
   assert(!f.native.prepare('SELECT 1 FROM jobs WHERE platform=? AND job_id=?').get('实习僧','same-id'));assert(f.native.prepare('SELECT 1 FROM jobs WHERE platform=?').get('前程无忧'));
   assert(!f.query.prepare('SELECT 1 FROM members WHERE job_key=?').get(key));

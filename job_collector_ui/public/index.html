@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>求职智能体</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22><rect width=%2264%22 height=%2264%22 rx=%2216%22 fill=%22%2383ded0%22/><text x=%2214%22 y=%2241%22 font-size=%2226%22 font-family=%22Arial%22 font-weight=%22700%22 fill=%22%230d3735%22>JC</text></svg>" />
-  <link rel="stylesheet" href="/styles.css?v=20261104-task-list-recovery" />
+  <link rel="stylesheet" href="/styles.css?v=20261210-training-requirements" />
   <link rel="stylesheet" href="/design-system.css?v=20261112-collection-keywords" />
   <link rel="stylesheet" href="/interview-tools.css?v=20261022-qwen-1" />
   <link rel="stylesheet" href="/insight-layout.css?v=20261112-province-tooltip" />
@@ -13,10 +13,10 @@
   <link rel="stylesheet" href="/confirmation-dialog.css?v=20261112-clear-prompts" />
   <link rel="stylesheet" href="/resume-matching.css?v=20261118-memory" />
   <link rel="stylesheet" href="/source-data.css?v=20261119-pipeline" />
-  <link rel="stylesheet" href="/career-workspace.css?v=20261204-readiness" />
+  <link rel="stylesheet" href="/career-workspace.css?v=20261209-panel-expand" />
   <link rel="stylesheet" href="/collection-readiness.css?v=20261204-readiness" />
-  <link rel="stylesheet" href="/assistant-insight-blocks.css?v=20261122" />
-  <link rel="stylesheet" href="/assistant-composer.css?v=20261130-message-hover-time" />
+  <link rel="stylesheet" href="/assistant-insight-blocks.css?v=20261209-interview-chains" />
+  <link rel="stylesheet" href="/assistant-composer.css?v=20261210-edit-layout" />
   <link rel="stylesheet" href="/collection-cards.css?v=20261207-page-batch" />
 </head>
 <body class="career-app">
@@ -67,11 +67,11 @@
           
         </aside>
         <section class="assistant-chat-shell assistant-is-empty">
-          <div class="assistant-chat-header"><div class="assistant-header-title"><button type="button" class="ghost assistant-history-toggle" id="assistantHistoryToggle" aria-label="展开会话栏" aria-controls="assistantHistory" aria-expanded="true">☰</button><span class="assistant-brand-icon" aria-hidden="true">✧</span><div><h2 id="assistantConversationTitle">新对话</h2></div></div><div class="assistant-header-actions"><button type="button" class="ghost" data-workspace-utility="readiness" aria-controls="careerResultPanel">待核实</button><button type="button" class="ghost" id="careerResultsToggle" aria-controls="careerResultPanel" aria-expanded="false">结果 <span id="careerResultsCount"></span></button><button type="button" class="ghost" id="assistantModelOpen" aria-haspopup="dialog" aria-controls="assistantModelDialog">⚙ 模型设置</button></div></div>
+          <div class="assistant-chat-header"><div class="assistant-header-title"><button type="button" class="ghost assistant-history-toggle" id="assistantHistoryToggle" aria-label="展开会话栏" aria-controls="assistantHistory" aria-expanded="true">☰</button><span class="assistant-brand-icon" aria-hidden="true">✧</span><div><h2 id="assistantConversationTitle">新对话</h2></div></div><div class="assistant-header-actions"><button type="button" class="ghost" data-workspace-profiles aria-controls="careerResultPanel">求职画像</button><button type="button" class="ghost" data-workspace-utility="readiness" aria-controls="careerResultPanel">待核实</button><button type="button" class="ghost" id="careerResultsToggle" aria-controls="careerResultPanel" aria-expanded="false">结果 <span id="careerResultsCount"></span></button><button type="button" class="ghost" id="assistantModelOpen" aria-haspopup="dialog" aria-controls="assistantModelDialog">⚙ 模型设置</button></div></div>
           <details class="assistant-context-details"><summary>岗位证据库</summary><p id="assistantContext" class="assistant-muted">正在读取证据库…</p></details>
           <div id="assistantConditions" class="assistant-condition-bar" hidden></div>
           <div id="careerTaskStrip" class="cw-task-strip" hidden></div><div class="assistant-chat-stage"><section id="assistantMessages" class="assistant-messages" role="log" aria-label="求职助手对话" aria-live="polite"></section>
-          <div class="assistant-chat-examples"><button type="button" data-assistant-example="matching"><span>从我的简历开始</span></button><button type="button" data-assistant-example="insight"><span>了解一个岗位</span></button><button type="button" data-assistant-example="collection"><span>补充岗位证据</span></button><button type="button" data-assistant-example="quality"><span>检查数据质量</span></button></div></div>
+          <div class="assistant-chat-examples" aria-label="开始求职咨询"><button type="button" data-assistant-example="matching"><span>我的简历适合哪些岗位？</span></button><button type="button" data-assistant-example="insight"><span>目标岗位的薪资和要求是什么？</span></button><button type="button" data-assistant-example="compare"><span>不同岗位方向，我该怎么选？</span></button><button type="button" data-assistant-example="interviews"><span>面试这个岗位，该准备什么？</span></button></div></div>
           <div class="assistant-scroll-tools"><button type="button" id="assistantScrollLatest" class="assistant-scroll-latest" hidden aria-label="回到最新消息">↓ 回到最新</button></div>
           <form id="assistantForm" class="assistant-composer"><label class="assistant-chat-label" for="assistantMessage">给求职智能体发消息</label><div id="assistantAttachment" class="assistant-attachment hidden" aria-live="polite"></div><textarea id="assistantMessage" name="message" rows="2" maxlength="40000" placeholder="输入求职目标，或上传简历开始…"></textarea>
             <input id="assistantResumeFile" type="file" accept=".txt,.md,.pdf,.docx,.doc,.xlsx,.xls,.pptx,.ppt,.html,.htm,.tex,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff" multiple hidden />
@@ -189,6 +189,6 @@
 
   <div class="toast" id="toast"></div>
   <script src="/vendor/d3.min.js"></script>
-  <script type="module" src="/app.js?v=20261211-visible-task-cards"></script>
+<script type="module" src="/app.js?v=20261211-visible-task-cards"></script>
 </body>
 </html>

@@ -22,7 +22,7 @@ test('stable IDs and field edits preserve unrelated data, no full object replace
 });
 async function fixture(rematch=true){
  const dir='E:/Codex/temp/20261126-profile-confirmation/'+randomUUID();let reads=0,calls=0;
- const preparation=createProfilePreparation({directory:dir,legacy:{list:async()=>[]},modelFactory:()=>({request:async(prompt,input)=>{calls++;return prompt.includes('只看事实')?{complete:true,consistent:true,preserved:true,issues:[]}:{changes:[change(input.current_profile)]};},status:async()=>({usage:{input:1,output:1,requests:1,estimate:0}})})});
+ const preparation=createProfilePreparation({directory:dir,legacy:{list:async()=>[]},modelFactory:()=>({request:async(prompt,input)=>{if(input.profiles)return {kind:'unspecified',reference:'',profile_ids:[]};calls++;return prompt.includes('只看事实')?{complete:true,consistent:true,preserved:true,issues:[]}:{changes:[change(input.current_profile)]};},status:async()=>({usage:{input:1,output:1,requests:1,estimate:0}})})});
  const initial=await preparation.library.create({name:'爬虫版',role:'爬虫',profile:profileEntities(raw,'seed')});
  const repository=createAssistantSessionStore(dir+'/sessions',{protect:async(_op,value)=>value});const id=randomUUID();await repository.write({id,created:Date.now(),updated:Date.now(),state:{workspace:{profileId:initial.profile_id,profileVersion:initial.version}},turns:[]});
  const matching={prepareProfile:preparation.prepare,profileCatalog:preparation.catalog,profileLibrary:preparation.library,commitProfileDraft:preparation.commitDraft};

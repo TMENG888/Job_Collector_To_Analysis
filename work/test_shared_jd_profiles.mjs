@@ -77,7 +77,7 @@ test('source checks job content and role, while frozen source labels stay unchan
 
 test('consultation clouds derive short keywords from shared field evidence and show at most 30 terms',()=>{
  const p=semanticProfile(job,row()),rows=[{key:job.key,skills:p.skills.map(t=>t.name),tasks:p.tasks.map(t=>t.name),semantic_labeled:true,semantic_evidence:p}, {skills:[],tasks:[],semantic_labeled:false}],pub={role,id:'g1',version:'v1'};
- const query={id:'q1',role,question:'爬虫主要做什么',metric:'tasks',group:'none',filters:{}};
+ const query={id:'q1',role,question:'爬虫主要做什么',metric:'tasks',keyword_view:'wordcloud',group:'none',filters:{}};
  const result=summarizeQuery(rows,query,pub);
  assert.equal(result.statistics.count,2);assert.equal(result.statistics.tagged_count,1);assert.equal(result.items[0].count,1);assert.match(result.items[0].evidence[0].quote,/价格监测/);
  const chart=evidenceBlocks([result]).find(b=>b.type==='chart');assert.equal(chart.view,'wordcloud');assert.equal(chart.total,1);

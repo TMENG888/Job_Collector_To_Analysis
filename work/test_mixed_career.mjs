@@ -10,11 +10,12 @@ import {verifyCareerSelection,createMixedCareerAgent} from './mixed-career-agent
 import {openQueryDatabase,readPublishedCandidates} from './insight-query-store.mjs';
 import {assistantUsage} from './model_usage.mjs';
 import {commitContext} from './assistant_context.mjs';
-const message='按我的经历，在广州做爬虫和去深圳做智能体哪个更现实？我还没毕业，不想一上来就承担整个项目，工资也别太低。帮我各找几个，再说说怎么选。';
+const message='按我的经历，在广州做爬虫和去深圳做爬虫哪个更现实？我还没毕业，不想一上来就承担整个项目，工资也别太低。帮我各找几个，再说说怎么选。';
 const catalog={roles:[{role:'爬虫/数据采集',status:'ready'},{role:'智能体/大模型应用',status:'ready'}]},options=consultationRoleOptions(catalog);
-const input=()=>({type:'career_plan',targets:options.map((o,i)=>({id:'t'+(i+1),role:o.name,role_id:o.role_id,filters:{city:[i?'深圳':'广州']},count:3,market_metrics:['salary'],market_when:'if_needed'})),preferences:{student:'还没毕业',avoid_full_ownership:'不想一上来就承担整个项目',salary:'工资也别太低'}});
+const input=()=>({type:'career_plan',targets:[options[0],options[0]].map((o,i)=>({id:'t'+(i+1),role:o.name,role_id:o.role_id,filters:{city:[i?'深圳':'广州']},count:3,market_metrics:['salary'],market_when:'if_needed'})),preferences:{student:'还没毕业',avoid_full_ownership:'不想一上来就承担整个项目',salary:'工资也别太低'}});
 const validated=()=>validateCareerPlan(input(),{message,roleOptions:options});
-test('M14 contract requires personal tasks, preserves per-target scope, no assumed salary or experience cutoff',()=>{
+test('single-direction contract requires personal tasks, preserves per-target scope, no assumed salary or experience cutoff',()=>{
+ const cross=input();cross.targets[1].role=options[1].name;cross.targets[1].role_id=options[1].role_id;assert.throws(()=>validateCareerPlan(cross,{message,roleOptions:options}),/single_profile_direction/);
  const p=validated();assert.equal(p.tasks.length,8);assert.deepEqual(p.targets.map(t=>t.filters),[{city:['广州']},{city:['深圳']}]);
  for(const t of p.targets){assert.deepEqual(p.tasks.find(s=>s.id===t.id+'_match').depends_on,['profile']);assert.deepEqual(p.tasks.find(s=>s.id===t.id+'_verify').depends_on,[t.id+'_match']);}
  assert(validateRecognizedIntent(input(),{message,roleOptions:options}).career_plan);
@@ -57,8 +58,8 @@ test('real LangGraph executes dependencies, isolates missing target, keeps profi
  assert.equal(turn.result.sources.length,1);assert(turn.trace.some(s=>s.node==='t1_market'&&s.status==='skipped'));
  assert.equal(saved.state.contextMemory.domains.matching.entries.length,1);assert.equal(saved.state.contextMemory.domains.consultation.entries.length,1);
  assert(!turn.answer.includes('汕头'));
- assert.equal(turn.user_task.needs.find(n=>n.role===plan.targets[0].role).status,'completed');
- assert.equal(turn.user_task.needs.find(n=>n.role===plan.targets[1].role).status,'pending');
+ assert.equal(saved.state.userTasks.tasks[turn.user_task.id].needs.find(n=>n.target?.filters.city?.includes('广州')).status,'completed');
+ assert.equal(saved.state.userTasks.tasks[turn.user_task.id].needs.find(n=>n.target?.filters.city?.includes('深圳')).status,'pending');
  assert.equal(turn.requirement_check.status,'partial');
 });
 test('mixed plan uses dual retrieval, verifies full JD before recommendation and accounts embedding usage',async()=>{

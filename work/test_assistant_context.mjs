@@ -20,7 +20,7 @@ test('career legacy followup is normalized; typed consultation excludes crawler 
  const state={insightPlan:plan()};
  for(const value of [{route:'career',action:'followup',plan:{...plan('salary'),followup:true,queries:[{...plan('salary').queries[0],filters:{}}]}},{type:'consultation',relation:'followup',plan:plan('salary')}]){
    const result=validateRecognizedIntent(value,{message:'两个城市分别的薪资是多少呢',state});
-   assert.equal(result.route,'career');assert.deepEqual(result.plan.queries.map(q=>q.filters.city),[['广州'],['深圳']]);assert.ok(result.plan.queries.every(q=>q.metric==='salary'&&q.group==='none'));
+   assert.equal(result.route,'career');assert.deepEqual(result.plan.queries.map(q=>q.filters.city),[['广州','深圳']]);assert.ok(result.plan.queries.every(q=>q.metric==='salary'&&q.group==='none'));
  }
  assert.throws(()=>validateRecognizedIntent({type:'consultation',relation:'followup',operation:'resume',plan:plan()},{message:'薪资'}),/invalid_intent_contract/);
  assert.throws(()=>validateRecognizedIntent({type:'consultation',relation:'followup'},{message:'薪资'}),/invalid_context_relation/);

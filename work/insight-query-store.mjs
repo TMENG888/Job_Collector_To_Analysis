@@ -1,4 +1,3 @@
-import {isKeywordMetric,keywordView} from './insight-keyword-presentation.mjs';
 import {searchFieldKeywords,KEYWORD_SEARCH_VERSION} from './insight-keyword-search.mjs';
 import {buildFieldKeywordCloud,FIELD_KEYWORD_VERSION} from '../job_collector_ui/public/insight-field-keywords.js';
 import {salaryExperienceSeries,SALARY_SERIES_VERSION} from './insight-salary-series.mjs';
@@ -15,6 +14,7 @@ import {consultationRoleId,consultationRoleOptions} from './consultation-role-op
 import {queryRoleCatalog} from './role-catalog-query.mjs';
 import {employmentTags} from '../job_collector_ui/public/job-dimensions.js';
 import {deletedJobKeys} from './job_deletion.mjs';
+import {isKeywordMetric,keywordView} from './insight-keyword-presentation.mjs';
 
 export function queryFilterSql(field,terms,{exclude=false}={}){
   if(!queryGroups.includes(field)||field==='none'||!Array.isArray(terms)||terms.some(v=>typeof v!=='string'))throw Error('无效筛选');

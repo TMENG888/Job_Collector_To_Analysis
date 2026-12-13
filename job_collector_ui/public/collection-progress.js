@@ -24,10 +24,14 @@ export function collectionProgress(task) {
 }
 
 export function collectionStatusLabel(task){
+  if(['ready','running'].includes(task.status)&&task.execution?.phase==='finalizing')return '正在归集';
+  if(task.status==='running'&&task.execution?.phase==='preparing')return '准备中';
   if(task.status==='partial')return task.collectUntilExhausted?'本轮已结束':'未达目标';
   return {ready:'待启动',running:'运行中',stopping:'停止中',paused:'已暂停',completed:'本轮已完成',failed:'需处理'}[task.status]||task.status;
 }
 export function collectionTaskSummary(task){
+  if(['ready','running'].includes(task.status)&&task.execution?.phase==='finalizing')return '采集请求已结束，正在检查后续步骤并归集数据';
+  if(task.status==='running'&&task.execution?.phase==='preparing')return '正在检查启动条件与采集范围';
   if(task.status==='running')return '岗位采集中，已入库数据可直接使用';
   if(task.status==='stopping')return '正在安全停止，保留已采数据与断点';
   if(task.status==='ready')return '任务已创建，等待启动';

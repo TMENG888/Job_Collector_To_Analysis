@@ -111,6 +111,8 @@ function cleanDerived(file,key,kind){
   }else{
    blockDerived(db,'processed','job_key',key);
    blockDerived(db,'run_items','job_key',key);
+   blockDerived(db,'run_members','job_key',key);
+   blockDerived(db,'processed_versions','job_key',key);
    if(exists(db,'members'))blockDerived(db,'members','job_key',key);
   }
   db.exec('COMMIT');

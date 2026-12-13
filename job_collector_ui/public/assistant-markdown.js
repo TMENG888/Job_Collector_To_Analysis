@@ -30,12 +30,15 @@ export function setAssistantMarkdown(root,value,sources=[],prefix='assistant-ans
   root.classList.add('assistant-markdown');
   root.innerHTML=renderAssistantMarkdown(value);
   const doc=root.ownerDocument;
+  const interviewURL=s=>s?.source_type==='interview'&&/^https:\/\/www\.nowcoder\.com\/(?:discuss\/\d{1,20}|feed\/main\/detail\/[a-f0-9]{32})$/.test(s.url||'');
+  const attachSource=(link,source)=>{if(interviewURL(source)){link.href=source.url;link.dataset.jobSourceUrl=source.url;link.dataset.jobSourceTitle=source.title||'面经原帖';link.removeAttribute('target');}};
   for(const link of root.querySelectorAll('a')){
     const href=link.getAttribute('href')||'';
     if(href.startsWith('#'))continue;
     let url;try{url=new URL(href);}catch{}
     if(!url||!['http:','https:'].includes(url.protocol)){link.replaceWith(...link.childNodes);continue;}
     link.target='_blank';link.rel='noopener noreferrer';link.referrerPolicy='no-referrer';
+    const source=sources.find(s=>s.url===url.href);if(source)attachSource(link,source);
   }
   for(const table of root.querySelectorAll('table')){
     const wrapper=doc.createElement('div');wrapper.className='assistant-markdown-table';
@@ -56,6 +59,7 @@ export function setAssistantMarkdown(root,value,sources=[],prefix='assistant-ans
       const kind=citation.source.source_type==='interview'?'面经':'岗位';
       link.textContent=`[${citation.index+1}]`;link.title=citation.source.title||`查看${kind}证据`;
       link.setAttribute('aria-label',`查看${kind}证据 ${citation.index+1}：${citation.source.title||''}`);
+      attachSource(link,citation.source);
       fragment.append(link);offset=match.index+match[0].length;
     }
     fragment.append(doc.createTextNode(node.textContent.slice(offset)));node.replaceWith(fragment);

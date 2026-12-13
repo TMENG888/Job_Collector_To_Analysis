@@ -7,7 +7,7 @@ import {renderInsightWorkspace,provinceTooltipDetails} from './insight-dashboard
 import {installWordCloudInteractions} from './insight-wordcloud.js';
 import {loadJobAssistant} from './job-assistant.js?v=20261211-visible-task-cards';
 installWordCloudInteractions();
-import {mergeLiveProgress, collectionProgress,collectionStatusLabel,collectionTaskSummary} from './collection-progress.js?v=20261026-statistics';
+import {mergeLiveProgress, collectionProgress,collectionStatusLabel,collectionTaskSummary} from './collection-progress.js?v=20261207-task-lifecycle';
 import {renderCollectionDashboard} from './collection-dashboard.js?v=20261207-page-batch';
 import {formatCollectionFlowLog} from './collection-flow-log.js?v=20261026-statistics';
 import {renderInterviewPanel,installInterviewTools} from './interview-tools.js?v=20261211-channel-controls';
@@ -117,7 +117,7 @@ function renderDetail() {
     return;
   }
   if ($('#detail').dataset.taskId !== task.id) { $('#detail').replaceChildren(); $('#detail').dataset.taskId = task.id; }
-  const isRunning = ['running', 'stopping'].includes(task.status);
+  const isRunning = task.execution?.active||['running', 'stopping'].includes(task.status);
   const taskMessage = collectionTaskSummary(task);
   const channels=task.platforms.filter(key=>key!=='liepin');
   const pace=task.pace === 'safe' ? '稳健' : task.pace === 'fast' ? '较快' : '均衡';
@@ -129,7 +129,7 @@ function renderDetail() {
         ${task.browserSession?.verification_status==='waiting_human'?'<button class="primary" data-action="confirm-verification">已人工验证，继续当前会话</button>':''}
         <button class="primary" data-action="all" ${isRunning ? 'hidden disabled' : ''}>${task.metrics.candidates?'断点续采全部平台':'开始采集全部平台'}</button>
         <button class="ghost" data-action="export-latest" ${task.latestExport?.status==='running'?'disabled':''} title="可选下载；洞察和助手直接读知识库，不需要文件中转">${task.latestExport?.status==='running'?'数据下载准备中…':'下载数据（可选）'}</button>
-        <button class="secondary" data-action="pause" ${!isRunning?'hidden':''} ${task.status === 'stopping' ? 'disabled' : ''}>${task.status==='stopping'?'正在暂停…':'暂停采集'}</button>
+        <button class="secondary" data-action="pause" ${!isRunning||task.execution?.canPause===false?'hidden':''} ${task.status === 'stopping' ? 'disabled' : ''}>${task.status==='stopping'?'正在暂停…':'暂停采集'}</button>
         <button class="ghost" data-action="open">打开文件夹</button>
         <button class="secondary" data-action="insights">用于岗位洞察</button>
       </div>
@@ -514,8 +514,11 @@ async function handleAction(task, action) {
       return;
     }
     if (action === 'pause') {
-      const data = await api(`/api/tasks/${encodeURIComponent(task.id)}/pause`, { method: 'POST', body: '{}' });
-      toast(data.message); return refresh();
+      try {
+        const data = await api(`/api/tasks/${encodeURIComponent(task.id)}/pause`, { method: 'POST', body: '{}' });
+        toast(data.message);
+      } finally {await refresh();}
+      return;
     }
     if(action==='confirm-verification') {
       const data=await api(`/api/tasks/${encodeURIComponent(task.id)}/confirm-verification`,{method:'POST',body:'{}'});

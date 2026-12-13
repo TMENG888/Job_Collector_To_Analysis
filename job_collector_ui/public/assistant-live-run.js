@@ -16,7 +16,7 @@ const processObservers=new WeakMap();
 export function foldAssistantProcess(item,turn){
   let process=item.querySelector('.assistant-live-run');
   if(!process){process=document.createElement('details');process.className='assistant-live-run';process.dataset.state='completed';const summary=document.createElement('summary');summary.textContent=Number.isFinite(turn.duration_ms)?`用时 ${formatDuration(turn.duration_ms)} · 查看处理过程`:'查看处理过程';process.append(summary);item.querySelector('.assistant-message-text').before(process);}
-  const pending='[data-action-state="pending"],[data-action-state="editing"],[data-action-state="executing"],[data-preparation-card][data-status="pending"],[data-preparation-card][data-status="paused"],[data-workspace-operation="training"],[data-workspace-decisions]:not([hidden]),.assistant-warning';
+  const pending='[data-action-state="pending"],[data-action-state="editing"],[data-action-state="executing"],[data-preparation-card][data-status="pending"],[data-preparation-card][data-status="paused"],[data-preparation-training-progress]:not([hidden]),[data-workspace-operation="training"],[data-workspace-decisions]:not([hidden]),.assistant-warning';
   const moveSettled=()=>{
     // Extract the outermost card, preserving its nested progress and controls.
     // This also repairs historic cards nested inside a closed evidence disclosure.
@@ -29,7 +29,7 @@ export function foldAssistantProcess(item,turn){
     for(const node of [...process.children])if(node.matches(pending)||node.querySelector(pending))item.append(node);
     for(const node of [...item.children]){
       if(node===process||!node.matches('.assistant-message-evidence,[data-operation-usage],.cw-turn-results,.cw-result-link,[data-preparation-card]'))continue;
-      if(node.matches(taskCards)||node.matches(pending)||node.querySelector(pending))continue;
+      if(node.matches(taskCards)||node.matches('[data-profile-view]')||node.matches(pending)||node.querySelector(pending))continue;
       process.append(node);
     }
     const empty=![...process.children].some(node=>node.tagName!=='SUMMARY'&&!node.hidden&&(node.textContent.trim()||node.querySelector('button,progress,img,svg')));
@@ -64,9 +64,11 @@ export function createLiveAssistantRun(item,{labels={},renderMarkdown,onUpdate=(
   function step(event){
     let entry=entries.get(event.id);if(!entry){entry=document.createElement('li');entry.dataset.state='running';list.append(entry);entries.set(event.id,entry);}
     const name=operationNames[event.tool]||labels[event.tool]||event.tool||'系统工具',complete=event.type==='tool_end';
-    entry.dataset.state=complete?(['failed','blocked','invalid_arguments'].includes(event.status)?'failed':'completed'):'running';
+    const blocked=complete&&event.status==='blocked',dependent=blocked&&['verify_jobs','query_market'].includes(event.tool);
+    entry.dataset.state=complete?(['failed','invalid_arguments'].includes(event.status)?'failed':blocked?'blocked':event.status==='skipped'?'skipped':'completed'):'running';
     const status=!complete?'调用中':event.status==='failed'?(event.phase==='validation'?'参数校验失败，未查数':event.phase==='retry_guard'?'已拦截重复调用':'执行失败'):event.status==='clarification'?'待补充条件':['collection_prepare_action','collection_edit_draft'].includes(event.tool)?'方案已准备，尚未执行':'已返回';
-    entry.textContent=`${event.target?event.target+' · ':''}${name} · ${event.status==='blocked'?'未完成':event.status==='skipped'?'无需执行':status}${complete&&Number(event.rows)>0?' · '+Number(event.rows).toLocaleString('zh-CN')+' 条':''}${Number.isFinite(event.duration_ms)?' · '+(event.duration_ms/1000).toFixed(1)+' 秒':''}${complete&&['failed','blocked'].includes(event.status)&&event.message?' · '+event.message:''}`;
+    const reason={classifier_missing:'缺少岗位分类器',publication_unavailable:'岗位数据尚未发布',profile_not_ready:'个人画像尚未准备完成',profile_missing:'缺少个人画像'}[event.message]||event.message;
+    entry.textContent=`${event.target?event.target+' · ':''}${name} · ${blocked?(dependent?'已跳过（前置条件未满足）':'待准备'):event.status==='skipped'?'无需执行':status}${complete&&Number(event.rows)>0?' · '+Number(event.rows).toLocaleString('zh-CN')+' 条':''}${Number.isFinite(event.duration_ms)?' · '+(event.duration_ms/1000).toFixed(1)+' 秒':''}${complete&&['failed','blocked'].includes(event.status)&&reason?' · '+reason:''}`;
     title.textContent=complete?'工具已返回，正在继续处理':`正在调用：${name}`;
   }
   return {

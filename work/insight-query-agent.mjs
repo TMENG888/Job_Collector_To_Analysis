@@ -1,6 +1,6 @@
-import {isKeywordMetric,wantsKeywordCloud} from './insight-keyword-presentation.mjs';
 import {validateTableBlock} from './insight-markdown-tables.mjs';
 import {scopedCompanyChart} from '../job_collector_ui/public/insight-company-title.js';
+import {isKeywordMetric,wantsKeywordCloud} from './insight-keyword-presentation.mjs';
 import {validateSalaryRangeChart} from './insight-salary-series.mjs';
 import {randomUUID} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';

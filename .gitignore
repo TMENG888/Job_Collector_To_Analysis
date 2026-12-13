@@ -133,3 +133,6 @@ Thumbs.db
 # Runtime SQL source, never database content.
 !/work/jd_dedup_schema.sql
 !/work/jd_dedup_flush.sql
+
+.migration-repair-downloads/
+transfer-password.txt

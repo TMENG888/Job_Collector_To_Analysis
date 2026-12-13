@@ -42,11 +42,11 @@
 @media(hover:hover) and (pointer:fine){
   .career-app .assistant-message-user:not(:hover):not(:focus-within)>.assistant-message-actions{opacity:0;pointer-events:none}
 }
-/* Keep the editor surface intact: sent-message styles must not strip its
-   background, width or rounding. The textarea itself has no separate frame. */
-.career-app .assistant-message-user.assistant-message-editing{width:100%;max-width:100%;padding:18px 20px 14px;border:1px solid var(--line);border-radius:22px;background:var(--teal-soft);box-shadow:none}
-.career-app .assistant-message-user.assistant-message-editing:focus-within{outline:none;border-color:var(--brand-line);box-shadow:0 0 0 2px var(--teal-soft)}
-.career-app .assistant-message-editor{display:grid;gap:12px;padding:0;border:0;background:transparent;box-shadow:none}
+/* The form owns the editing surface; archived attachments remain outside it. */
+.career-app .assistant-message-user.assistant-message-editing{width:100%;max-width:100%;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none}
+.career-app .assistant-message-user.assistant-message-editing:focus-within{outline:none;box-shadow:none}
+.career-app .assistant-message-editor{display:grid;gap:12px;padding:18px 20px 14px;border:1px solid var(--line);border-radius:22px;background:var(--teal-soft);box-shadow:none}
+.career-app .assistant-message-editor:focus-within{border-color:var(--brand-line);box-shadow:0 0 0 2px var(--teal-soft)}
 .career-app .assistant-message-editor[hidden]{display:none}
 .career-app .assistant-message-editor textarea,.career-app .assistant-message-editor textarea:focus{width:100%;padding:0;border:0;outline:0;border-radius:0;background:transparent;box-shadow:none;color:var(--ink);font-size:16px;line-height:1.7;overflow-y:auto;scrollbar-width:thin}
 .career-app .assistant-message-edit-footer{gap:12px;align-items:center}
@@ -54,7 +54,7 @@
 .career-app .assistant-message-edit-actions button{min-height:36px;min-width:56px;padding:7px 14px;border-radius:12px;box-shadow:none}
 .career-app .assistant-message-edit-actions .secondary{background:var(--paper);border:1px solid var(--line);color:var(--ink)}
 @media(hover:none),(pointer:coarse){.career-app .assistant-message-user>.assistant-message-actions .assistant-message-action{width:44px;height:44px;min-height:44px}}
-@media(max-width:600px){.career-app .assistant-message-user.assistant-message-editing{padding:16px;border-radius:18px}.career-app .assistant-message-edit-actions button{min-height:44px}}
+@media(max-width:600px){.career-app .assistant-message-editor{padding:16px;border-radius:18px}.career-app .assistant-message-edit-actions button{min-height:44px}}
 @media(prefers-reduced-motion:reduce){.career-app .assistant-message-user>.assistant-message-actions,.career-app .assistant-message-user>.assistant-message-actions .assistant-message-action{transition:none}}
 .career-app .assistant-message-time{font-size:12px;color:var(--muted);margin-right:4px;font-variant-numeric:tabular-nums}
 .career-app .assistant-sent-attachments{display:flex;justify-content:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:12px}

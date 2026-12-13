@@ -1,0 +1,18 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import net from 'node:net';
+import {auditProcessingReferences,compactProcessingCache} from './processing_cache_compaction.mjs';
+const args=Object.fromEntries(process.argv.slice(2).reduce((a,v,i,all)=>{if(v.startsWith('--'))a.push([v.slice(2),all[i+1]]);return a;},[]));
+if(!args['data-dir']||!args.output||!args.report||!args['offline-port'])throw Error('Required: --data-dir --output --report --offline-port; backend must be stopped');
+const port=Number(args['offline-port']);if(!Number.isSafeInteger(port)||port<1||port>65535)throw Error('Invalid port');
+const listening=await new Promise(resolve=>{const socket=net.connect({host:'127.0.0.1',port});socket.setTimeout(1000);socket.once('connect',()=>{socket.destroy();resolve(true);});socket.once('error',()=>resolve(false));socket.once('timeout',()=>{socket.destroy();resolve(true);});});
+if(listening)throw Error('Backend port is still active; no compaction started');
+const dataDir=path.resolve(args['data-dir']),preview=path.dirname(dataDir);
+const config=JSON.parse(await fs.readFile(path.join(dataDir,'processing-storage.json'),'utf8'));
+const knowledge=JSON.parse(await fs.readFile(path.join(dataDir,'knowledge-storage.json'),'utf8'));
+const source=path.join(config.directory,'processing.sqlite');
+const audit=await auditProcessingReferences({source,database:knowledge.database,roots:[dataDir,path.join(preview,'resume-matching')],sessionDirectory:path.join(preview,'assistant-sessions')});
+console.log(JSON.stringify({stage:'reference-audit',files:audit.files,sessions:audit.sessions,referencedBatches:audit.referenced.length}));
+const result=compactProcessingCache({source,destination:path.resolve(args.output),references:audit.referenced.map(r=>r.id),onProgress:progress=>console.log(JSON.stringify({stage:'copy-batch',...progress}))});
+const report={at:new Date().toISOString(),audit,...result};await fs.mkdir(path.dirname(path.resolve(args.report)),{recursive:true});await fs.writeFile(args.report,JSON.stringify(report,null,2));
+console.log(JSON.stringify({verified:result.verified,oldGiB:result.sourceBytes/1024**3,newGiB:result.destinationBytes/1024**3,preserved:result.preserved.length,removed:result.removed.length,report:args.report}));
